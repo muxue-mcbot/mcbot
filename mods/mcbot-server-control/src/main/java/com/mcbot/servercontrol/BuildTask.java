@@ -5,6 +5,7 @@ import com.mcbot.servercontrol.mixin.BlockItemInvoker;
 import com.mcbot.servercontrol.mixin.ServerPlayerGameModeAccessor;
 import java.util.*;
 import java.util.function.Predicate;
+import net.minecraft.SharedConstants;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -42,7 +43,8 @@ import static com.mcbot.servercontrol.NativeWorkstation.*;
  * Properties the neighbours decide (stair corners, fence connections, waterlogging...) are not compared. The body
  * clicks while sneaking, so a chest or door it builds against is never opened. It walks to a spot within reach
  * (never inside a block still to be placed); out of reach it pillars up on spare blocks, clicks against a
- * temporary block where a spot has nothing to click on, steps onto floors it built, and digs all of that back afterwards.
+ * temporary block where a spot has nothing to click on, steps onto floors it built (and places what it can from up there
+ * before coming down), and digs all of that back afterwards.
  * It builds no scaffold corridors: what still cannot be reached is reported.
  * Materials come from the inventory (plain stacks); missing ones fail the build before anything changes.
  */
@@ -54,6 +56,10 @@ final class BuildTask implements BodyTask {
     }
     record Click(BlockHitResult hit,float yaw,float pitch) {}
     static final int MAX_CELLS=4096,MAX_DISTANCE=48,WALK_MS=15_000,STALL_MS=4_000,SPOT_RADIUS=5,MAX_SPOTS=240;
+    /** Not moving: still within half a block (squared) of where it was STALL_MS ago. */
+    static final double STILL=0.25;
+    /** Setting aside blocks out of reach, per tick: at most a fifth of a vanilla tick, so building never slows the server down. */
+    static final long THINK_NANOS=1_000_000_000L/SharedConstants.TICKS_PER_SECOND/5;
     /** Decided by neighbours or by use, not by the placing click: never compared. */
     static final Set<String> AUTO=Set.of("waterlogged","shape","north","south","east","west","up","powered","occupied","open","in_wall","snowy",
         "distance","persistent","extended","enabled","triggered","lit","attached","disarmed","conditional","signal_fire","has_book","has_record","bottom",
@@ -80,6 +86,8 @@ final class BuildTask implements BodyTask {
     private float health;
     private int falls;
     private final Set<Target> waiting=new HashSet<>();
+    /** Out of reach from the floor stepped onto from a column: tried again once back down. */
+    private final Set<Target> waitingUp=new HashSet<>();
     private final JsonArray skipped=new JsonArray(),wrong=new JsonArray();
     private final Map<String,Integer> skippedWhy=new TreeMap<>();
     private int already,placed,dug,skippedCount,sequence,cooldown;
@@ -237,8 +245,40 @@ final class BuildTask implements BodyTask {
         if(digs.isEmpty()&&places.isEmpty())finish(null);
     }
 
+    // ---------- where the time goes: `stats` in the result ----------
+    /** What this tick is spent on; the time until the next tick is booked to it (a tick in cooldown keeps the last one). */
+    private String doing="think";
+    private long tickAt,maxTickNanos;
+    private final Map<String,Long> spent=new TreeMap<>(),cpu=new TreeMap<>();
+    private final Map<String,Integer> ticks=new TreeMap<>(),counts=new TreeMap<>(),giveUps=new TreeMap<>();
+    /** Standing still: within STILL of where it stopped, neither placing nor digging. Stretches of STALL_MS or more are stalls. */
+    private Vec3 stillAt;
+    private long stillSince,longestStill,stalledMs;
+    private int stalls;
+    private boolean acted;
+    private void count(String what){counts.merge(what,1,Integer::sum);}
+    private void endStill(long at){long d=at-stillSince;if(stillAt==null)return;longestStill=Math.max(longestStill,d);if(d>=STALL_MS){stalls++;stalledMs+=d;}}
+    private JsonObject stats() {
+        long at=now(),still=stillAt==null?0:at-stillSince;
+        Map<String,Long> cpuMs=new TreeMap<>();cpu.forEach((k,v)->cpuMs.put(k,v/1_000_000));
+        return obj("ms",spent,"ticks",ticks,"cpuMs",cpuMs,"maxTickMs",maxTickNanos/1_000_000.0,"count",counts,"giveUps",giveUps,
+            "stalls",stalls+(still>=STALL_MS?1:0),"stalledMs",stalledMs+(still>=STALL_MS?still:0),"longestStillMs",Math.max(longestStill,still));
+    }
+
     // ---------- the loop ----------
     @Override public void tick() {
+        long started=System.nanoTime(),at=now();
+        if(tickAt!=0)spent.merge(doing,at-tickAt,Long::sum);
+        tickAt=at;acted=false;
+        if(cooldown==0||digging!=null)doing=digging!=null?(scaffoldDig?"down":"dig"):switch(mode){case GROUND->"think";case TO_COLUMN->"toColumn";case RISING->"rise";case UP->"up";case DESCENDING->"down";case COLLECT->"collect";case STEPPING->"step";};
+        try{advance();}
+        finally {
+            long used=System.nanoTime()-started;cpu.merge(doing,used,Long::sum);ticks.merge(doing,1,Integer::sum);maxTickNanos=Math.max(maxTickNanos,used);
+            Vec3 p=player.position();
+            if(acted||digging!=null||stillAt==null||p.distanceToSqr(stillAt)>STILL){endStill(at);stillAt=p;stillSince=at;}
+        }
+    }
+    private void advance() {
         if(!session.mayDrive(operation)){stop();return;}
         if(!operation.status.equals("running"))return;
         if(now()>=deadline) {
@@ -286,16 +326,34 @@ final class BuildTask implements BodyTask {
             if(columnFor instanceof BlockPos cp&&digs.contains(cp))failDig(cp,"not reachable even from a scaffold");
             note("down from "+scaffold.size());mode=Mode.DESCENDING;return;
         }
+        // Down from the floor stepped onto: what could not be reached from up there is tried from here.
+        if(leftColumns.isEmpty())waitingUp.clear();
         if(goBack){if(!returnToColumn())goBack=false;return;}
         if(places.isEmpty()){if(!returnToColumn())finish(null);return;}
-        // The lowest layer first, attached blocks after the plain ones; a block with nothing to click on yet waits.
-        Target first=frontier();
-        if(first==null){if(!returnToColumn())finish(null);return;}
-        Click click=player.onGround()&&!overlaps(feet)?clickFrom(feet,first):null;
-        if(click!=null){stopWalking();player.stopInput();place(first,click);cooldown=1;return;}
-        // Keep walking to the block it set out for (two equally near ones would otherwise take turns every step).
-        Target t=walkingTo instanceof Target w&&places.contains(w)&&!waiting.contains(w)&&key(w)==key(first)?w:first;
-        walkTo(t,f->!overlaps(f)&&clickFrom(f,t)!=null);
+        // Blocks that cannot be placed from anywhere now are set aside one after another in the same tick, for at most
+        // THINK_NANOS (one a tick, a layer of a few hundred kept the body standing still for half a minute).
+        long thinkUntil=System.nanoTime()+THINK_NANOS;
+        while(true) {
+            // The lowest layer first, attached blocks after the plain ones; a block with nothing to click on yet waits.
+            Target first=frontier();
+            if(first==null){if(goBack)return;if(!returnToColumn())finish(null);return;}
+            Click click=player.onGround()&&!overlaps(feet)?clickFrom(feet,first):null;
+            if(click!=null){stopWalking();player.stopInput();place(first,click);cooldown=1;return;}
+            // Keep walking to the block it set out for (two equally near ones would otherwise take turns every step).
+            Target t=walkingTo instanceof Target w&&places.contains(w)&&!waiting.contains(w)&&!waitingUp.contains(w)&&key(w)==key(first)?w:first;
+            // Nothing beside it to click on: no spot and no scaffold can place it (clickFrom needs one), so no search.
+            if(!supported(t)){stopWalking();waiting.add(t);whyWaiting.putIfAbsent(t,"nothing to place it against");count("unsupported");}
+            else walkTo(t,f->!overlaps(f)&&clickFrom(f,t)!=null);
+            // Walking, off to a scaffold, going back to one, or thought long enough: on from here next tick.
+            if(!waiting.contains(t)&&!waitingUp.contains(t)||mode!=Mode.GROUND||navigation!=null||goBack||!operation.status.equals("running")||System.nanoTime()>thinkUntil)return;
+        }
+    }
+    /** Something beside `t` to click on, as clickFrom looks for it (a cell still to be filled that is empty does not count). */
+    private boolean supported(Target t) {
+        for(Direction d:Direction.values()){BlockPos s=t.pos().relative(d);
+            if(pendingCells.contains(s)&&level().getBlockState(s).isAir())continue;
+            if(!level().getBlockState(s).getShape(level(),s,CollisionContext.of(player)).isEmpty())return true;}
+        return false;
     }
     private static int key(Target t){return (t.late()?1:0)*100_000+t.pos().getY();}
 
@@ -429,7 +487,7 @@ final class BuildTask implements BodyTask {
                 note("up "+more+" more to step onto "+next.toShortString());return true;
             }
             leftColumns.add(new Left(new ArrayList<>(scaffold),scaffoldItem));
-            note("stepped off a scaffold of "+scaffold.size()+" onto "+next.toShortString());climbing=false;
+            note("stepped off a scaffold of "+scaffold.size()+" onto "+next.toShortString());climbing=false;count("stepOff");
             scaffold.clear();column=null;columnFor=null;unreachableSpots.clear();columnTries.clear();
             // One step over by hand: the route planner may not find the step from a pillar top onto a slab roof.
             mode=Mode.STEPPING;stepTo=f;stepUntil=now()+2000;
@@ -454,10 +512,10 @@ final class BuildTask implements BodyTask {
         if(player.onGround()&&player.blockPosition().equals(stand)) {
             stopWalking();player.stopInput();returning=null;leftColumns.removeFirst();
             scaffold.clear();scaffold.addAll(l.cells());scaffoldItem=l.item();column=l.cells().getFirst();
-            note("back on a scaffold: down from "+scaffold.size());mode=Mode.DESCENDING;return true;
+            note("back on a scaffold: down from "+scaffold.size());count("backOnScaffold");mode=Mode.DESCENDING;return true;
         }
         if(!stand.equals(returning))returning=stand; // the same object every tick: walkTo tells a new walk by identity
-        BlockPos to=returning;walkTo(to,f->BlockPos.containing(f).equals(to));
+        BlockPos to=returning;doing="back";walkTo(to,f->BlockPos.containing(f).equals(to));
         return true;
     }
     private void abandonScaffold() {
@@ -484,7 +542,10 @@ final class BuildTask implements BodyTask {
     private long spotsForgotten;
     private final long began=now();
     private void note(String what){trace.addLast(String.format("%.1fs %s",(now()-began)/1000.0,what));while(trace.size()>60)trace.removeFirst();}
-    /** Nearest target of the lowest pending layer that is not waiting for a neighbour; a layer that is all waiting is given up. */
+    /**
+     * Nearest target of the lowest pending layer that is not waiting for a neighbour; a layer that is all waiting is given up.
+     * Up on a floor, a layer whose rest is out of reach from up there sends the body back down first (null, goBack).
+     */
     private Target frontier() {
         while(true) {
             Target best=null;int bestKey=Integer.MAX_VALUE;double bestDistance=Double.MAX_VALUE;
@@ -492,15 +553,17 @@ final class BuildTask implements BodyTask {
             if(bestKey==Integer.MAX_VALUE)return null;
             List<Target> layer=new ArrayList<>();for(Target t:places)if((t.late()?1:0)*100_000+t.pos().getY()==bestKey)layer.add(t);
             Vec3 feet=player.position();
-            for(Target t:layer){if(waiting.contains(t))continue;double d=Vec3.atCenterOf(t.pos()).distanceToSqr(feet);if(d<bestDistance){bestDistance=d;best=t;}}
+            for(Target t:layer){if(waiting.contains(t)||waitingUp.contains(t))continue;double d=Vec3.atCenterOf(t.pos()).distanceToSqr(feet);if(d<bestDistance){bestDistance=d;best=t;}}
             if(best!=null)return best;
+            // Up on a floor with the rest of this layer out of reach from up here: back down the column, and on from below.
+            if(layer.stream().anyMatch(waitingUp::contains)){if(!goBack){note("back to the scaffold first: "+waitingUp.size()+" out of reach from up here");count("goBack");}goBack=true;return null;}
             // Nothing in this layer can be placed from anywhere now: a temporary block beside one of them may give it
             // something to click on; failing that, report the layer and go on with the next one.
             boolean helped=false;
             // One at a time: two helpers could each sit in the cell the other target needs.
             if(helperOf.isEmpty())for(Target t:layer)if(!helpers.contains(t)&&helper(t)){helped=true;break;}
             if(helped){waiting.removeAll(layer);continue;}
-            for(Target t:layer){if(!helpers.contains(t))skip(t.pos(),t.state(),whyWaiting.getOrDefault(t,"nothing to place it against"));places.remove(t);done(t);dropHelper(t);}
+            for(Target t:layer){if(!helpers.contains(t))skip(t.pos(),t.state(),whyWaiting.getOrDefault(t,"nothing to place it against"));places.remove(t);done(t);dropHelper(t);count("layerSkipped");}
             waiting.removeAll(layer);
         }
     }
@@ -645,22 +708,23 @@ final class BuildTask implements BodyTask {
         if(spot==null||!goal.test(spot)) {
             if(navigation!=null)navigation.stop();navigation=null;
             spot=standSpot(work instanceof Target t?t.pos():work instanceof ItemEntity e?e.blockPosition():(BlockPos)work,goal);
-            if(spot==null&&!(work instanceof ItemEntity)&&mode==Mode.GROUND&&leftColumns.isEmpty()&&planColumn(work instanceof Target t?t.pos():(BlockPos)work,goal,work)){stopWalking();mode=Mode.TO_COLUMN;note("scaffold "+columnHeight+" at "+column.toShortString()+" for "+label(work));return;}
+            if(spot==null&&!(work instanceof ItemEntity)&&mode==Mode.GROUND&&leftColumns.isEmpty()&&planColumn(work instanceof Target t?t.pos():(BlockPos)work,goal,work)){stopWalking();mode=Mode.TO_COLUMN;count("column");note("scaffold "+columnHeight+" at "+column.toShortString()+" for "+label(work));return;}
             // Every spot left was found unreachable: one of them up on a roof may still be climbed onto.
             if(spot==null&&work instanceof Target t&&leftColumns.isEmpty()){Vec3 up=standSpot(t.pos(),goal,true);if(up!=null){stopWalking();if(climbTo(up,work))return;}}
             if(spot==null){giveUp(work,"no place to stand within reach");return;}
-            note("walk to "+String.format("%.1f %.1f %.1f",spot.x,spot.y,spot.z)+" for "+(work instanceof Target t?t.pos().toShortString():work instanceof BlockPos p?p.toShortString():"?"));
+            count("walk");note("walk to "+String.format("%.1f %.1f %.1f",spot.x,spot.y,spot.z)+" for "+(work instanceof Target t?t.pos().toShortString():work instanceof BlockPos p?p.toShortString():"?"));
         }
         if(now()-walkStarted>WALK_MS){unreachableSpots.add(spotCell(spot));if(navigation!=null)note("walk timed out: "+navigation.diagnostics());giveUp(work,"walk timed out");return;}
         // Standing on the spot and still unable to do it from here (a hair off the centre it was worked out for): another spot.
         Vec3 at=player.position();
         if(!(work instanceof ItemEntity)&&work!=column&&player.onGround()&&Math.hypot(at.x-spot.x,at.z-spot.z)<NativeNavigation.WAYPOINT&&Math.abs(at.y-spot.y)<0.6&&!goal.test(at)){
-            unreachableSpots.add(spotCell(spot));note("spot no good on arrival");spot=null;if(navigation!=null)navigation.stop();navigation=null;return;
+            unreachableSpots.add(spotCell(spot));note("spot no good on arrival");count("spotNoGood");spot=null;if(navigation!=null)navigation.stop();navigation=null;return;
         }
         // Planning over and over without moving (a half-built floor the planner keeps routing into): drop the spot early.
-        if(stallAt==null||at.distanceToSqr(stallAt)>0.25){stallAt=at;stallSince=now();}
+        if(stallAt==null||at.distanceToSqr(stallAt)>STILL){stallAt=at;stallSince=now();}
         else if(now()-stallSince>STALL_MS){unreachableSpots.add(spotCell(spot));if(navigation!=null)note("not moving: "+navigation.diagnostics());giveUp(work,"not moving");return;}
         if(navigation==null){NativeNavigation.conditions(player);if(!player.onGround())return;navigation=new NativeNavigation(player,session,operation).roomy().tolerateDamage().drops(dropWalk?safeDrop():0);ledgesNoted=0;} // tick() judges damage
+        if(doing.equals("think"))doing="walk";
         try{navigation.tick(spot,goal);if(navigation!=null&&navigation.ledges()>ledgesNoted){ledgesNoted=navigation.ledges();note(navigation.lastLedge());}}
         catch(Protocol.Error failure) {
             // No way by steps: up on a roof or an awning, a player jumps down. Once per walk, no further than leaves half the health.
@@ -692,15 +756,21 @@ final class BuildTask implements BodyTask {
     }
     private void giveUp(Object work,String why) {
         if(work instanceof ItemEntity e){stopWalking();lostDrops.add(e.getUUID());return;}
+        giveUps.merge(why,1,Integer::sum);
         // Cannot get back onto a column stepped off from: dig it from wherever it can be reached instead.
         if(work instanceof BlockPos p&&p.equals(returning)) {
             stopWalking();note("give up the way back to a scaffold: "+why);returning=null;
             Left l=leftColumns.removeFirst();for(BlockPos c:l.cells()){helperDigs.add(c);columnDigs.add(c);if(!digs.contains(c))digs.add(c);}
             return;
         }
-        // Up on a floor stepped onto from a column, and this cannot be reached from up here: back down that column first
-        // (leaving the floor any other way loses the way back to it), then try again from below.
-        if(!leftColumns.isEmpty()&&mode==Mode.GROUND){stopWalking();note("back to the scaffold first, for "+label(work)+" ("+why+")");goBack=true;return;}
+        // Up on a floor stepped onto from a column, and this cannot be reached from up here: set aside while the rest
+        // up here is placed (frontier), then back down that column (leaving the floor any other way loses the way back
+        // to it) to try it again from below. A block to dig goes back down at once.
+        if(!leftColumns.isEmpty()&&mode==Mode.GROUND) {
+            stopWalking();
+            if(work instanceof Target t){waitingUp.add(t);count("notFromUp");return;}
+            note("back to the scaffold first, for "+label(work)+" ("+why+")");count("goBack");goBack=true;return;
+        }
         Predicate<Vec3> reach=walkGoal;Vec3 tried=spot;
         stopWalking();note("give up "+label(work)+": "+why);
         if(mode==Mode.TO_COLUMN&&work==column) {
@@ -708,7 +778,7 @@ final class BuildTask implements BodyTask {
             // Another base not yet found unreachable (walls built so far may cut the body off from the outside ones).
             Object f=columnFor;column=null;columnFor=null;climbing=false;
             if(columnTries.merge(f,1,Integer::sum)<=6&&(f instanceof Target ct&&places.contains(ct)?planColumn(ct):f instanceof BlockPos cp&&digs.contains(cp)&&planColumn(cp,p->hitFrom(p,cp,null)!=null,cp))){
-                mode=Mode.TO_COLUMN;note("scaffold "+columnHeight+" at "+column.toShortString()+" for "+label(f)+" instead");return;
+                mode=Mode.TO_COLUMN;count("column");note("scaffold "+columnHeight+" at "+column.toShortString()+" for "+label(f)+" instead");return;
             }
             column=null;columnFor=f;
             String reason="could not reach a spot for a scaffold ("+why+")";
@@ -717,7 +787,7 @@ final class BuildTask implements BodyTask {
         }
         // A spot that could not be walked to (up on the roof, behind the walls): try standing on a scaffold instead.
         if(reach!=null&&mode==Mode.GROUND&&!why.startsWith("no place to stand")&&planColumn(work instanceof Target t?t.pos():(BlockPos)work,reach,work)){
-            mode=Mode.TO_COLUMN;note("scaffold "+columnHeight+" at "+column.toShortString()+" for "+label(work));return;
+            mode=Mode.TO_COLUMN;count("column");note("scaffold "+columnHeight+" at "+column.toShortString()+" for "+label(work));return;
         }
         if(tried!=null&&why.startsWith("cannot walk")&&climbTo(tried,work))return;
         if(work instanceof Target t){waiting.add(t);whyWaiting.putIfAbsent(t,why);}
@@ -727,7 +797,7 @@ final class BuildTask implements BodyTask {
     private boolean climbTo(Vec3 s,Object work) {
         if(mode!=Mode.GROUND||!(work instanceof Target)||s.y<=player.getY()+1.2||climbTries.merge(BlockPos.containing(s),1,Integer::sum)>2)return false;
         if(!planColumn(BlockPos.containing(s),top->s.y-top.y>=-0.6&&s.y-top.y<=1.2&&Math.abs(top.x-s.x)+Math.abs(top.z-s.z)<1.1,work))return false;
-        climbing=true;mode=Mode.TO_COLUMN;note("scaffold "+columnHeight+" at "+column.toShortString()+" to climb onto "+BlockPos.containing(s).toShortString());return true;
+        climbing=true;mode=Mode.TO_COLUMN;count("column");count("climb");note("scaffold "+columnHeight+" at "+column.toShortString()+" to climb onto "+BlockPos.containing(s).toShortString());return true;
     }
     private Predicate<Vec3> walkGoal;
     private boolean dropWalk;
@@ -768,14 +838,14 @@ final class BuildTask implements BodyTask {
     private void place(Target t,Click click) {
         Item item=t.item();
         if(!hold(s->plain(s)&&s.is(item))){skip(t.pos(),t.state(),"ran out of "+id(item));places.remove(t);done(t);return;}
-        int had=plainCount(item);
+        int had=plainCount(item);acted=true;doing="place";
         player.setYRot(click.yaw());player.setYHeadRot(click.yaw());player.setXRot(click.pitch());
         boolean sneaking=player.isShiftKeyDown();player.setShiftKeyDown(true);
         try{player.connection.handleUseItemOn(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,click.hit(),++sequence));}
         finally{player.setShiftKeyDown(sneaking);}
         player.swing(InteractionHand.MAIN_HAND,true);
         BlockState actual=level().getBlockState(t.pos());int used=had-plainCount(item);
-        places.remove(t);waiting.clear();
+        places.remove(t);waiting.clear();waitingUp.clear();
         // What was out of reach may not be any more (stairs went in, the body is elsewhere): offered again, now and then.
         if(now()-spotsForgotten>20_000){unreachableSpots.clear();columnTries.clear();climbTries.clear();spotsForgotten=now();}
         note((mode==Mode.UP?"up: ":"")+(helpers.contains(t)?"helper ":"placed ")+t.pos().toShortString()+" used "+used+(matches(actual,t)?"":" WRONG "+actual));
@@ -797,6 +867,7 @@ final class BuildTask implements BodyTask {
     }
     private void dig(BlockPos pos,BlockHitResult hit) {
         BlockState state=level().getBlockState(pos);
+        acted=true;doing=scaffoldDig?"down":"dig";
         bestTool(state);
         look(player,hit.getLocation());
         action(ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK,pos,hit.getDirection());
@@ -832,7 +903,7 @@ final class BuildTask implements BodyTask {
     JsonObject progress() {
         return obj("cells",targets.size(),"already",already,"placed",placed,"dug",dug,"remaining",places.size()+digs.size(),"skippedCount",skippedCount,
             "skipped",skipped,"skippedWhy",skippedWhy,"wrongState",wrong,"scaffoldUsed",scaffoldUsed,"helpersUsed",helpersUsed,"falls",falls,"trace",new ArrayList<>(trace),"scaffoldLeft",java.util.stream.Stream.of(scaffold.stream(),leftColumns.stream().flatMap(l->l.cells().stream()),columnDigs.stream().filter(p->!level().getBlockState(p).isAir())).flatMap(s->s).distinct().map(NativeWorkstation::pos).toList(),"inventoryChange",delta(before,ItemDescriptions.counts(player.getInventory())),
-            "position",obj("x",player.getX(),"y",player.getY(),"z",player.getZ()));
+            "position",obj("x",player.getX(),"y",player.getY(),"z",player.getZ()),"stats",stats());
     }
     private void finish(String code) {
         stopWalking();player.stopInput();

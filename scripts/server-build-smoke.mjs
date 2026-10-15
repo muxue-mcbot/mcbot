@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const flags = process.argv.slice(2);
 if (flags.includes('--help') || !flags.includes('--allow-fixture')) {
-  console.log('MC_SERVER_DIR=<隔离服绝对路径> node scripts/server-build-smoke.mjs --allow-fixture [--only pavilion,door] [--house <本机蓝图 JSON> [--house-from <层>] [--at <x,z>]]');
+  console.log('MC_SERVER_DIR=<隔离服绝对路径> node scripts/server-build-smoke.mjs --allow-fixture [--only pavilion,door] [--house <本机蓝图 JSON> [--house-from <层>] [--house-to <层>] [--at <x,z>]] [--watch]');
   process.exit(flags.includes('--help') ? 0 : 1);
 }
 const flag = name => { const i = flags.indexOf(name); return i >= 0 ? flags[i + 1] : undefined; };
@@ -56,12 +56,38 @@ async function settle(op, ms) {
 }
 const isBlock = async (x, y, z, state) => (await command(`execute if block ${x} ${y} ${z} ${state}`)).includes('passed');
 async function count(item) { const m = (await command(`clear Claude ${item} 0`)).match(/(\d+)/); return m ? Number(m[1]) : 0; }
+// --watch：build 进行时每 2 秒用 RCON 记一次 Bot 位置（和别的 RCON 命令在本进程里排同一条队列；另开进程记，回复可能和核对的串在一起），
+// 算站着不动：连续几次都在第一次的半格内（和 BuildTask 的 STILL、STALL_MS 同一个判断），4 秒以上算一次。
+const watch = flags.includes('--watch') ? { call: null, samples: [], stop: false, started: Date.now() } : null;
+async function watchLoop() {
+  while (!watch.stop) {
+    const call = watch.call;
+    if (call) try {
+      const [pos] = await rcon(['data get entity Claude Pos'], { serverDir, timeoutMs: 5000 });
+      const m = /\[(-?[\d.]+)d, (-?[\d.]+)d, (-?[\d.]+)d\]/.exec(pos);
+      if (m && watch.call === call) watch.samples.push({ call, t: (Date.now() - watch.started) / 1000, x: +m[1], y: +m[2], z: +m[3] });
+    } catch {}
+    await wait(2000);
+  }
+}
+function stillOf(call) {
+  const samples = watch.samples.filter(p => p.call === call), runs = [];
+  for (let i = 0; i < samples.length;) {
+    let j = i; const a = samples[i];
+    while (j + 1 < samples.length && (samples[j + 1].x - a.x) ** 2 + (samples[j + 1].y - a.y) ** 2 + (samples[j + 1].z - a.z) ** 2 <= 0.25) j++;
+    runs.push(samples[j].t - a.t); i = j + 1;
+  }
+  const long = runs.filter(r => r >= 4);
+  return { samples: samples.length, stalls: long.length, stillSeconds: Math.round(long.reduce((x, y) => x + y, 0) * 10) / 10, longestStillSeconds: Math.round(Math.max(0, ...runs) * 10) / 10 };
+}
 async function build(name, args, ms = 400000) {
   const started = Date.now();
+  if (watch) watch.call = name;
   let op = await settle(await tool('build', args), ms);
   // The tool waits a little itself and may hand back the short model view: read the full result once more.
   if (!op.error && op.value.operationId && op.value.status !== 'running') op = await tool('get-operation', { operationId: op.value.operationId, details: true });
   const result = { status: op.error ? 'error' : op.value.status, summary: op.value.summary ?? op.value.message ?? op.value.text, result: op.value.result ?? op.value, ms: Date.now() - started };
+  if (watch) { watch.call = null; result.watch = stillOf(name); }
   report.builds[name] = result; await save();
   console.log(name, JSON.stringify({ status: result.status, summary: result.summary, ms: result.ms }));
   return result;
@@ -98,6 +124,7 @@ function pavilionCells(o, rotation) {
 }
 async function wrongCells(cells) { const bad = []; for (const c of cells) if (!(await isBlock(c.x, c.y, c.z, c.state))) bad.push({ ...c, actual: await command(`data get block ${c.x} ${c.y} ${c.z}`).catch(() => '') }); return bad; }
 
+if (watch) void watchLoop();
 try {
   await command('time set day'); await command('weather clear'); await command('gamerule doMobSpawning false');
   await fixture('forceload add 2380 2380 2430 2430');
@@ -192,6 +219,8 @@ try {
     const cells = house.blocks.map(([x, y, z, state]) => ({ x: o.x + x, y: o.y + y, z: o.z + z, block: state }));
     // --house-from <层>：这层以下用指令直接摆好（试上层时省掉盖一楼的时间），Bot 从这层开始盖；核对只算它盖的。
     const from = Number(flag('--house-from') ?? 0);
+    // --house-to <层>：只盖到这层（只试一楼时），上面的不摆也不核对。
+    const to = Number(flag('--house-to') ?? house.size.y - 1);
     // 挂着、贴着的（门、灯笼、火把……）等托着它的方块都摆好再摆，门两个半扇都摆，不然一有方块更新就掉成物品。
     const attached = /door|torch|lantern|ladder|button|lever|sign|banner|carpet|pressure_plate|rail|flower_pot|candle|chain|skull|head|bell|tripwire_hook/;
     const preset = cells.filter(c => c.y - o.y < from).sort((a, b) => (attached.test(a.block) - attached.test(b.block)) || a.y - b.y);
@@ -203,8 +232,8 @@ try {
     // 第 10 层往上每 4 层一段，盖到房子最高那层。
     const layers = [[0, 0], [1, 3], [4, 5], [6, 9]];
     for (let low = 10; low < house.size.y; low += 4) layers.push([low, low + 3]);
-    const slices = layers.filter(([, high]) => high >= from).map(([low, high]) => [Math.max(low, from), high]);
-    const started = Date.now(); const houseReport = { file: path.basename(houseFile), cells: cells.filter(c => c.y - o.y >= from).length, from, slices: [] };
+    const slices = layers.filter(([low, high]) => high >= from && low <= to).map(([low, high]) => [Math.max(low, from), Math.min(high, to)]);
+    const started = Date.now(); const houseReport = { file: path.basename(houseFile), cells: cells.filter(c => c.y - o.y >= from && c.y - o.y <= to).length, from, to, slices: [] };
     for (const [low, high] of slices) {
       const blocks = cells.filter(c => c.y - o.y >= low && c.y - o.y <= high);
       if (!blocks.length) continue;
@@ -225,7 +254,7 @@ try {
         }
         const result = await build(`house-${low}-${high}-${call}`, { blocks }, 620000);
         slice.calls.push({ status: result.status, summary: result.summary, ms: result.ms, placed: result.result.placed, scaffoldUsed: result.result.scaffoldUsed, helpersUsed: result.result.helpersUsed, skippedWhy: result.result.skippedWhy, wrongState: result.result.wrongState?.length });
-        slice.calls.at(-1).trace = result.result.trace;
+        slice.calls.at(-1).stats = result.result.stats; slice.calls.at(-1).watch = result.watch; slice.calls.at(-1).trace = result.result.trace;
         if (result.status === 'succeeded' || !/TIMEOUT/.test(result.summary ?? '')) break;
       }
       slice.dirtAfter = await count('minecraft:dirt'); // 开始给了 64：少的就是垫脚没捡回来的
@@ -240,7 +269,7 @@ try {
     };
     const wrongByBlock = {};
     for (const c of cells) {
-      if (c.y - o.y < from) continue;
+      if (c.y - o.y < from || c.y - o.y > to) continue;
       const state = placedState(c.block);
       if (!(await isBlock(c.x, c.y, c.z, state))) wrongByBlock[c.block.replace(/\[.*$/, '')] = (wrongByBlock[c.block.replace(/\[.*$/, '')] ?? 0) + 1;
     }
@@ -248,11 +277,23 @@ try {
     // 地面以上还立着的泥土＝没拆掉的垫脚（蓝图里的泥土都在第 0 层）；fill 换成自己会回报格数，世界不变。
     const dirt = await command(`fill ${o.x - 6} ${ground + 1} ${o.z - 6} ${o.x + house.size.x + 6} ${ground + top - 1} ${o.z + house.size.z + 6} minecraft:dirt replace minecraft:dirt`);
     const dirtLeft = Number(dirt.match(/(\d+)/)?.[1] ?? 0);
-    Object.assign(houseReport, { minutes: Math.round((Date.now() - started) / 6000) / 10, right: houseReport.cells - wrong, wrong, wrongByBlock, dirtLeft });
+    // 整栋合计：各项用时（秒）、垫脚块数、站着不动（stats 见 BuildTask：不动又没放没挖，STALL_MS 以上算一次）。
+    const calls = houseReport.slices.flatMap(s => s.calls), total = { seconds: {}, count: {} };
+    for (const c of calls) {
+      for (const [k, v] of Object.entries(c.stats?.ms ?? {})) total.seconds[k] = Math.round(((total.seconds[k] ?? 0) + v / 1000) * 10) / 10;
+      for (const [k, v] of Object.entries(c.stats?.count ?? {})) total.count[k] = (total.count[k] ?? 0) + v;
+    }
+    Object.assign(total, { calls: calls.length, placed: calls.reduce((a, c) => a + (c.placed ?? 0), 0), scaffoldUsed: calls.reduce((a, c) => a + (c.scaffoldUsed ?? 0), 0),
+      stalls: calls.reduce((a, c) => a + (c.stats?.stalls ?? 0), 0), stalledSeconds: Math.round(calls.reduce((a, c) => a + (c.stats?.stalledMs ?? 0), 0) / 100) / 10,
+      longestStillSeconds: Math.max(0, ...calls.map(c => (c.stats?.longestStillMs ?? 0) / 1000)), maxTickMs: Math.max(0, ...calls.map(c => c.stats?.maxTickMs ?? 0)) });
+    if (watch) total.watch = { stalls: calls.reduce((a, c) => a + (c.watch?.stalls ?? 0), 0), stillSeconds: Math.round(calls.reduce((a, c) => a + (c.watch?.stillSeconds ?? 0), 0) * 10) / 10, longestStillSeconds: Math.max(0, ...calls.map(c => c.watch?.longestStillSeconds ?? 0)) };
+    Object.assign(houseReport, { minutes: Math.round((Date.now() - started) / 6000) / 10, right: houseReport.cells - wrong, wrong, wrongByBlock, dirtLeft, total });
     report.house = houseReport; await save();
-    console.log('house', JSON.stringify({ right: houseReport.right, wrong, minutes: houseReport.minutes, dirtLeft, wrongByBlock }));
+    console.log('house', JSON.stringify({ right: houseReport.right, cells: houseReport.cells, wrong, minutes: houseReport.minutes, dirtLeft, wrongByBlock }));
+    console.log('total', JSON.stringify(total));
   }
 } finally {
+  if (watch) { watch.stop = true; await fs.writeFile(path.join(dir, 'positions.log'), watch.samples.map(p => `${p.t.toFixed(1)}s ${p.call} ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)}`).join('\n') + '\n').catch(() => {}); }
   report.finished = new Date().toISOString(); await save().catch(() => {});
   await client?.close().catch(() => {});
   console.log('report: ' + path.join(dir, 'report.json'));
