@@ -44,7 +44,9 @@ import static com.mcbot.servercontrol.NativeWorkstation.*;
  * clicks while sneaking, so a chest or door it builds against is never opened. It walks to a spot within reach
  * (never inside a block still to be placed); out of reach it pillars up on spare blocks, clicks against a
  * temporary block where a spot has nothing to click on, steps onto floors it built (and places what it can from up there
- * before coming down), and digs all of that back afterwards.
+ * before coming down), and digs all of that back afterwards. It never walls itself in: a block that would leave it shut
+ * in where it stands is placed from outside that pocket; shut in all the same (by an earlier call), it digs out through
+ * blocks of the build and puts them back; sunk in a cauldron or the like, it jumps out.
  * It builds no scaffold corridors: what still cannot be reached is reported.
  * Materials come from the inventory (plain stacks); missing ones fail the build before anything changes.
  */
@@ -83,6 +85,9 @@ final class BuildTask implements BodyTask {
     private final List<BlockPos> digs=new ArrayList<>();
     private final List<Target> places=new ArrayList<>();
     private final Set<BlockPos> pendingCells=new HashSet<>(),targetCells=new HashSet<>();
+    private final Map<BlockPos,Target> byPos=new HashMap<>();
+    /** The outline of the build, across: a body standing outside it is not shut in by it. */
+    private int minX,maxX,minZ,maxZ;
     private float health;
     private int falls;
     private final Set<Target> waiting=new HashSet<>();
@@ -112,7 +117,11 @@ final class BuildTask implements BodyTask {
         deadline=now()+timeout;grace=new GuardDuty.Grace(timeout);
         before=ItemDescriptions.counts(player.getInventory());health=player.getHealth();
         parse(args);
-        for(Target t:targets){targetCells.add(t.pos());if(t.extra()!=null)targetCells.add(t.extra());}
+        minX=minZ=Integer.MAX_VALUE;maxX=maxZ=Integer.MIN_VALUE;
+        for(Target t:targets)for(BlockPos p:t.extra()==null?List.of(t.pos()):List.of(t.pos(),t.extra())){
+            targetCells.add(p);byPos.put(p,t);
+            minX=Math.min(minX,p.getX());maxX=Math.max(maxX,p.getX());minZ=Math.min(minZ,p.getZ());maxZ=Math.max(maxZ,p.getZ());
+        }
     }
     private static long now(){return System.nanoTime()/1_000_000;}
     private ServerLevel level(){return player.serverLevel();}
@@ -336,14 +345,17 @@ final class BuildTask implements BodyTask {
         while(true) {
             // The lowest layer first, attached blocks after the plain ones; a block with nothing to click on yet waits.
             Target first=frontier();
-            if(first==null){if(goBack)return;if(!returnToColumn())finish(null);return;}
-            Click click=player.onGround()&&!overlaps(feet)?clickFrom(feet,first):null;
+            // Digging its way out first (breakOut, frontier): on from here next tick.
+            if(first==null){if(goBack||!digs.isEmpty())return;if(!returnToColumn())finish(null);return;}
+            Click click=player.onGround()&&!overlaps(feet)&&!inPocket(first,feet)?clickFrom(feet,first):null;
+            // It would wall the body in where it stands: placed from outside that pocket instead (the walk below).
+            if(click!=null){Set<BlockPos> pocket=shutIn(first);if(pocket!=null){pockets.put(first,pocket);count("shutIn");note("would shut itself in: "+first.pos().toShortString()+" from outside");click=null;}}
             if(click!=null){stopWalking();player.stopInput();place(first,click);cooldown=1;return;}
             // Keep walking to the block it set out for (two equally near ones would otherwise take turns every step).
             Target t=walkingTo instanceof Target w&&places.contains(w)&&!waiting.contains(w)&&!waitingUp.contains(w)&&key(w)==key(first)?w:first;
             // Nothing beside it to click on: no spot and no scaffold can place it (clickFrom needs one), so no search.
             if(!supported(t)){stopWalking();waiting.add(t);whyWaiting.putIfAbsent(t,"nothing to place it against");count("unsupported");}
-            else walkTo(t,f->!overlaps(f)&&clickFrom(f,t)!=null);
+            else walkTo(t,f->!overlaps(f)&&!inPocket(t,f)&&clickFrom(f,t)!=null);
             // Walking, off to a scaffold, going back to one, or thought long enough: on from here next tick.
             if(!waiting.contains(t)&&!waitingUp.contains(t)||mode!=Mode.GROUND||navigation!=null||goBack||!operation.status.equals("running")||System.nanoTime()>thinkUntil)return;
         }
@@ -392,7 +404,9 @@ final class BuildTask implements BodyTask {
     private boolean planColumn(Target t){return planColumn(t.pos(),f->!overlaps(f)&&clickFrom(f,t)!=null,t);}
     private boolean planColumn(BlockPos near,Predicate<Vec3> reach,Object work) {
         List<BlockPos> bases=new ArrayList<>();
-        for(int dx=-4;dx<=4;dx++)for(int dz=-4;dz<=4;dz++)for(int dy=-MAX_SCAFFOLD-1;dy<=0;dy++){BlockPos c=near.offset(dx,dy,dz);if(unreachableSpots.contains(c))continue;Vec3 f=standable(c);if(f!=null&&Math.abs(f.y-c.getY())<1e-6&&emptyCell(c))bases.add(c);}
+        // Not in the pocket a block would shut the body in (shutIn): it comes back down the column into it.
+        Set<BlockPos> pocket=work instanceof Target t?pockets.getOrDefault(t,Set.of()):Set.of();
+        for(int dx=-4;dx<=4;dx++)for(int dz=-4;dz<=4;dz++)for(int dy=-MAX_SCAFFOLD-1;dy<=0;dy++){BlockPos c=near.offset(dx,dy,dz);if(unreachableSpots.contains(c)||pocket.contains(c))continue;Vec3 f=standable(c);if(f!=null&&Math.abs(f.y-c.getY())<1e-6&&emptyCell(c))bases.add(c);}
         // Bases on the floor the body stands on first (up on the first floor, the stairs down may be far or not built
         // yet), then the lowest (the ground), then the nearest; the lowest column there.
         Vec3 from=player.position();int level=player.blockPosition().getY();
@@ -497,11 +511,13 @@ final class BuildTask implements BodyTask {
     }
     private Vec3 stepTo;
     private long stepUntil;
+    /** Stepping out of a block it sank into (climbOut): jump, its sides are higher than the spot beside it. */
+    private boolean jumpOut;
     /** Walk straight onto the spot beside the column top, jumping if it is higher; then on as on the ground. */
     private void step() {
         Vec3 at=player.position(),d=stepTo.subtract(at);
-        if(player.onGround()&&d.horizontalDistance()<0.3&&Math.abs(d.y)<0.6||now()>stepUntil){player.stopInput();if(now()>stepUntil)note("could not step over");mode=Mode.GROUND;return;}
-        player.jumpInput(player.onGround()&&d.y>0.6);
+        if(player.onGround()&&d.horizontalDistance()<0.3&&Math.abs(d.y)<0.6||now()>stepUntil){player.stopInput();if(now()>stepUntil)note("could not step over");mode=Mode.GROUND;jumpOut=false;return;}
+        player.jumpInput(player.onGround()&&(d.y>0.6||jumpOut));
         player.moveInput(d.x,d.z,(float)Math.min(1,d.horizontalDistance()/0.4));
     }
     /** The work up here is done: walk back onto the top of a column stepped off from and come down it. False when none is left. */
@@ -557,6 +573,8 @@ final class BuildTask implements BodyTask {
             if(best!=null)return best;
             // Up on a floor with the rest of this layer out of reach from up here: back down the column, and on from below.
             if(layer.stream().anyMatch(waitingUp::contains)){if(!goBack){note("back to the scaffold first: "+waitingUp.size()+" out of reach from up here");count("goBack");}goBack=true;return null;}
+            // Walled in by blocks of the build (an earlier call, a way round shutIn): dig out, and the layer is tried again from outside.
+            if(digs.isEmpty()&&breakOut()){waiting.removeAll(layer);return null;}
             // Nothing in this layer can be placed from anywhere now: a temporary block beside one of them may give it
             // something to click on; failing that, report the layer and go on with the next one.
             boolean helped=false;
@@ -617,6 +635,105 @@ final class BuildTask implements BodyTask {
         if(places.removeIf(h->helpers.contains(h)&&h.pos().equals(cell)&&!level().getBlockState(cell).is(h.state().getBlock())))release(cell,null);
         if(level().getBlockState(cell).isAir())return;
         helperDigs.add(cell);if(!digs.contains(cell))digs.add(cell);
+    }
+
+    // ---------- shut in: never wall the body in, and out again if it was ----------
+    /** How far the walker drops: the model NativeNavigation plans with, a zombie with no target (Mob.getMaxFallDistance). */
+    static final int WALK_DROP=3;
+    /** Where a block would shut the body in (shutIn): the pocket to stand outside of when placing it. Forgotten once anything changes. */
+    private final Map<Target,Set<BlockPos>> pockets=new HashMap<>();
+    /** Blocks of the build dug out to get out of a pocket (breakOut): put back afterwards. */
+    private final Set<BlockPos> redo=new HashSet<>();
+    private boolean inPocket(Target t,Vec3 feet){Set<BlockPos> p=pockets.get(t);return p!=null&&p.contains(spotCell(feet));}
+    private BlockState at(BlockPos p,Map<BlockPos,BlockState> as){BlockState s=as.get(p);return s!=null?s:level().getBlockState(p);}
+    /** Nothing to bump into in the cell, with `as` over the world; a door opened by hand is walked through (NavigationDoors). */
+    private boolean open(BlockPos p,Map<BlockPos,BlockState> as){BlockState s=at(p,as);return NavigationDoors.handDoor(s)||s.getCollisionShape(level(),p).isEmpty();}
+    /** Feet in `p`: room for the body, something under it, nothing harmful (standable, with `as` over the world). */
+    private boolean stand(BlockPos p,Map<BlockPos,BlockState> as) {
+        if(!level().isLoaded(p)||!open(p,as)||!open(p.above(),as))return false;
+        BlockState feet=at(p,as),floor=at(p.below(),as);
+        return feet.getFluidState().isEmpty()&&!FlatApproach.hazard(feet)&&!FlatApproach.hazard(floor)&&!floor.getCollisionShape(level(),p.below()).isEmpty();
+    }
+    /**
+     * The feet cells the body can walk to from where it stands, with `as` over the world, as the walker goes (a step or
+     * a jump up one block, a drop of up to WALK_DROP): null as soon as one is outside the build's outline (or the search
+     * grows past what the walker would search), else all of them: the pocket it is shut in.
+     */
+    private Set<BlockPos> pocket(Map<BlockPos,BlockState> as) {
+        BlockPos start=spotCell(player.position());
+        Set<BlockPos> seen=new HashSet<>();ArrayDeque<BlockPos> queue=new ArrayDeque<>();
+        seen.add(start);queue.add(start);
+        while(!queue.isEmpty()) {
+            BlockPos c=queue.poll();
+            if(c.getX()<minX||c.getX()>maxX||c.getZ()<minZ||c.getZ()>maxZ||seen.size()>NativeNavigation.WIDE_VISITED)return null;
+            boolean jump=open(c.above(2),as);
+            for(Direction d:Direction.Plane.HORIZONTAL) {
+                BlockPos n=c.relative(d),to=null;
+                if(open(n,as)) {
+                    if(open(n.above(),as))for(int k=0;k<=WALK_DROP;k++){BlockPos m=n.below(k);if(k>0&&!open(m,as))break;if(stand(m,as)){to=m;break;}}
+                }
+                // Up onto a block (not a fence or wall: those are higher than a jump).
+                else if(jump&&at(n,as).getCollisionShape(level(),n).max(Direction.Axis.Y)<=1&&stand(n.above(),as))to=n.above();
+                if(to!=null&&seen.add(to))queue.add(to);
+            }
+        }
+        return seen;
+    }
+    /**
+     * Placing `t` from where the body stands would leave it in a pocket it can walk out of now (a player building a
+     * room around himself walks out before the last wall goes in): that pocket, else null. On the ground floor only:
+     * up on a floor stepped onto, the way down is the column.
+     */
+    private Set<BlockPos> shutIn(Target t) {
+        if(mode!=Mode.GROUND||!leftColumns.isEmpty())return null;
+        Map<BlockPos,BlockState> as=new HashMap<>();as.put(t.pos(),t.state());if(t.extra()!=null)as.put(t.extra(),t.state());
+        if(open(t.pos(),as)&&(t.extra()==null||open(t.extra(),as)))return null; // a torch, a carpet, a door: nothing to bump into
+        Set<BlockPos> with=pocket(as);
+        if(with==null||pocket(Map.of())!=null)return null; // still a way out, or there was none anyway
+        return with;
+    }
+    /** A block of the build standing as wanted, that may be dug out of the way and put back. */
+    private boolean ours(BlockPos p){Target t=byPos.get(p);return t!=null&&!t.air()&&matches(level().getBlockState(t.pos()),t)&&undiggable(p)==null;}
+    /**
+     * Shut in by blocks of the build: dig out the fewest of them that open a way out (one gap, feet and head), nearest
+     * first, as a player would; they go back in afterwards (dug), from outside (shutIn). False when the body can walk
+     * out, or only other blocks stand in the way.
+     */
+    private boolean breakOut() {
+        if(mode!=Mode.GROUND||!leftColumns.isEmpty()||!scaffold.isEmpty())return false;
+        Set<BlockPos> pocket=pocket(Map.of());
+        if(pocket==null)return false;
+        List<List<BlockPos>> ways=new ArrayList<>();
+        for(BlockPos c:pocket)for(Direction d:Direction.Plane.HORIZONTAL) {
+            BlockPos n=c.relative(d);if(pocket.contains(n))continue;
+            List<BlockPos> way=new ArrayList<>();boolean diggable=true;
+            for(BlockPos p:List.of(n,n.above()))if(!open(p,Map.of())){if(ours(p))way.add(p);else diggable=false;}
+            if(diggable&&!way.isEmpty()&&!ways.contains(way))ways.add(way);
+        }
+        Vec3 feet=player.position();
+        ways.sort(Comparator.comparingInt((List<BlockPos> w)->w.size()).thenComparingDouble(w->Vec3.atCenterOf(w.getFirst()).distanceToSqr(feet)));
+        for(List<BlockPos> way:ways) {
+            Map<BlockPos,BlockState> as=new HashMap<>();for(BlockPos p:way)as.put(p,Blocks.AIR.defaultBlockState());
+            if(pocket(as)!=null)continue;
+            for(BlockPos p:way){redo.add(p);helperDigs.add(p);if(!digs.contains(p))digs.add(p);}
+            note("shut in: digging out through "+way.stream().map(BlockPos::toShortString).toList());count("breakOut");
+            return true;
+        }
+        return false;
+    }
+    /** Down in a block whose sides are higher than a step (a cauldron, a composter): the walker plans no way out of it. */
+    private boolean sunkIn() {
+        BlockPos c=player.blockPosition();var shape=level().getBlockState(c).getCollisionShape(level(),c);
+        return !shape.isEmpty()&&shape.max(Direction.Axis.Y)-(player.getY()-c.getY())>player.maxUpStep();
+    }
+    /** Jump out onto the nearest spot beside it, as a player does. */
+    private boolean climbOut() {
+        BlockPos c=player.blockPosition();Vec3 at=player.position(),best=null;
+        for(Direction d:Direction.Plane.HORIZONTAL)for(int up=0;up<=1;up++){Vec3 f=standable(c.relative(d).above(up));if(f!=null&&(best==null||f.distanceToSqr(at)<best.distanceToSqr(at)))best=f;}
+        if(best==null)return false;
+        stopWalking();note("climbing out of "+text(level().getBlockState(c)));count("climbOut");
+        mode=Mode.STEPPING;stepTo=best;stepUntil=now()+2000;jumpOut=true;
+        return true;
     }
 
     // ---------- reach ----------
@@ -723,7 +840,7 @@ final class BuildTask implements BodyTask {
         // Planning over and over without moving (a half-built floor the planner keeps routing into): drop the spot early.
         if(stallAt==null||at.distanceToSqr(stallAt)>STILL){stallAt=at;stallSince=now();}
         else if(now()-stallSince>STALL_MS){unreachableSpots.add(spotCell(spot));if(navigation!=null)note("not moving: "+navigation.diagnostics());giveUp(work,"not moving");return;}
-        if(navigation==null){NativeNavigation.conditions(player);if(!player.onGround())return;navigation=new NativeNavigation(player,session,operation).roomy().tolerateDamage().drops(dropWalk?safeDrop():0);ledgesNoted=0;} // tick() judges damage
+        if(navigation==null){NativeNavigation.conditions(player);if(!player.onGround())return;if(mode==Mode.GROUND&&sunkIn()&&climbOut())return;navigation=new NativeNavigation(player,session,operation).roomy().tolerateDamage().drops(dropWalk?safeDrop():0);ledgesNoted=0;} // tick() judges damage
         if(doing.equals("think"))doing="walk";
         try{navigation.tick(spot,goal);if(navigation!=null&&navigation.ledges()>ledgesNoted){ledgesNoted=navigation.ledges();note(navigation.lastLedge());}}
         catch(Protocol.Error failure) {
@@ -807,6 +924,8 @@ final class BuildTask implements BodyTask {
     private static String label(Object work){return work instanceof Target t?t.pos().toShortString():work instanceof BlockPos p?p.toShortString():"?";}
     /** A block that could not be dug out: reported, and so is whatever was to go in its place. */
     private void failDig(BlockPos p,String why) {
+        // A block of the build it tried to dig its way out through stays as it is: nothing to report.
+        if(redo.remove(p)){digs.remove(p);helperDigs.remove(p);note("could not dig out through "+p.toShortString()+": "+why);return;}
         digs.remove(p);skip(p,level().getBlockState(p),"could not dig: "+why);
         places.removeIf(t->{if(t.pos().equals(p)||p.equals(t.extra())){skip(t.pos(),t.state(),"the block in the way could not be dug");done(t);return true;}return false;});
     }
@@ -845,7 +964,7 @@ final class BuildTask implements BodyTask {
         finally{player.setShiftKeyDown(sneaking);}
         player.swing(InteractionHand.MAIN_HAND,true);
         BlockState actual=level().getBlockState(t.pos());int used=had-plainCount(item);
-        places.remove(t);waiting.clear();waitingUp.clear();
+        places.remove(t);waiting.clear();waitingUp.clear();pockets.clear();
         // What was out of reach may not be any more (stairs went in, the body is elsewhere): offered again, now and then.
         if(now()-spotsForgotten>20_000){unreachableSpots.clear();columnTries.clear();climbTries.clear();spotsForgotten=now();}
         note((mode==Mode.UP?"up: ":"")+(helpers.contains(t)?"helper ":"placed ")+t.pos().toShortString()+" used "+used+(matches(actual,t)?"":" WRONG "+actual));
@@ -891,7 +1010,10 @@ final class BuildTask implements BodyTask {
         dug(pos);
     }
     /** A scaffold block dug back is not part of the build's count. */
-    private void dug(BlockPos pos){if(scaffoldDig){scaffoldDig=false;scaffold.remove(pos);return;}digs.remove(pos);if(!helperDigs.remove(pos))dug++;}
+    private void dug(BlockPos pos){if(scaffoldDig){scaffoldDig=false;scaffold.remove(pos);return;}digs.remove(pos);if(!helperDigs.remove(pos))dug++;
+        // Dug to get out (breakOut): it goes back in, from outside.
+        Target t=redo.remove(pos)?byPos.get(pos):null;
+        if(t!=null&&!places.contains(t)){places.add(t);pendingCells.add(t.pos());if(t.extra()!=null)pendingCells.add(t.extra());}}
     private void digFailed(BlockPos pos,String why){if(scaffoldDig){scaffoldDig=false;mode=Mode.GROUND;column=null;columnFor=null;return;}giveUp(pos,why);}
     private void abortDig(BlockPos pos,Direction face) {
         try{action(ServerboundPlayerActionPacket.Action.ABORT_DESTROY_BLOCK,pos,face);}catch(RuntimeException ignored){}
