@@ -455,7 +455,7 @@ final class BuildTask implements BodyTask {
     private void descend() {
         climbing=false;
         scaffold.removeIf(p->!level().getBlockState(p).is(((BlockItem)scaffoldItem).getBlock()));
-        if(scaffold.isEmpty()){mode=Mode.COLLECT;collectUntil=now()+8000;return;}
+        if(scaffold.isEmpty()){collectAt(column,scaffoldItem);return;}
         if(!player.onGround())return;
         BlockPos top=scaffold.getLast();
         if(!player.blockPosition().below().equals(top)){abandonScaffold();return;} // pushed off
@@ -541,12 +541,19 @@ final class BuildTask implements BodyTask {
     }
     private boolean scaffoldDig;
     private long collectUntil;
+    /** Where to pick up drops of what: the column come down from, or a block of the build dug to get out (breakOut). */
+    private BlockPos collectAt;
+    private Item collectItem;
     private final Set<UUID> lostDrops=new HashSet<>();
-    /** After coming down: pick up the scaffold blocks that bounced off the column, for a few seconds. */
+    private void collectAt(BlockPos at,Item item){mode=Mode.COLLECT;collectAt=at;collectItem=item;collectUntil=now()+8000;}
+    /**
+     * After coming down: pick up the scaffold blocks that bounced off the column, for a few seconds. After digging a way
+     * out: the block dug, which goes back in.
+     */
     private void collect() {
         ItemEntity drop=null;double best=Double.MAX_VALUE;
-        if(column!=null&&now()<collectUntil)for(ItemEntity e:level().getEntitiesOfClass(ItemEntity.class,new AABB(column).inflate(4,MAX_SCAFFOLD+2,4),e->e.isAlive()&&e.getItem().is(scaffoldItem)&&!lostDrops.contains(e.getUUID()))){double d=e.distanceToSqr(player);if(d<best){best=d;drop=e;}}
-        if(drop==null){stopWalking();mode=Mode.GROUND;column=null;columnFor=null;return;}
+        if(collectAt!=null&&now()<collectUntil)for(ItemEntity e:level().getEntitiesOfClass(ItemEntity.class,new AABB(collectAt).inflate(4,MAX_SCAFFOLD+2,4),e->e.isAlive()&&e.getItem().is(collectItem)&&!lostDrops.contains(e.getUUID()))){double d=e.distanceToSqr(player);if(d<best){best=d;drop=e;}}
+        if(drop==null){stopWalking();mode=Mode.GROUND;column=null;columnFor=null;collectAt=null;return;}
         if(!drop.onGround()){player.stopInput();return;}
         FlatApproach geometry=new FlatApproach(player);ItemEntity target=drop;
         walkTo(target,f->geometry.itemReach(f,target.getBoundingBox()));
@@ -721,10 +728,14 @@ final class BuildTask implements BodyTask {
         }
         return false;
     }
-    /** Down in a block whose sides are higher than a step (a cauldron, a composter): the walker plans no way out of it. */
+    /**
+     * Down in a block whose sides are higher than a step (a cauldron, a composter): the walker plans no way out of it.
+     * Standing on the block itself, above its cell's floor: in a doorway the feet are on the floor below, beside the door.
+     */
     private boolean sunkIn() {
         BlockPos c=player.blockPosition();var shape=level().getBlockState(c).getCollisionShape(level(),c);
-        return !shape.isEmpty()&&shape.max(Direction.Axis.Y)-(player.getY()-c.getY())>player.maxUpStep();
+        double up=player.getY()-c.getY();
+        return up>1e-6&&!shape.isEmpty()&&shape.max(Direction.Axis.Y)-up>player.maxUpStep();
     }
     /** Jump out onto the nearest spot beside it, as a player does. */
     private boolean climbOut() {
@@ -1011,9 +1022,10 @@ final class BuildTask implements BodyTask {
     }
     /** A scaffold block dug back is not part of the build's count. */
     private void dug(BlockPos pos){if(scaffoldDig){scaffoldDig=false;scaffold.remove(pos);return;}digs.remove(pos);if(!helperDigs.remove(pos))dug++;
-        // Dug to get out (breakOut): it goes back in, from outside.
+        // Dug to get out (breakOut): it goes back in, from outside, with the block picked up again (the build has none to spare).
         Target t=redo.remove(pos)?byPos.get(pos):null;
-        if(t!=null&&!places.contains(t)){places.add(t);pendingCells.add(t.pos());if(t.extra()!=null)pendingCells.add(t.extra());}}
+        if(t!=null&&!places.contains(t)){places.add(t);pendingCells.add(t.pos());if(t.extra()!=null)pendingCells.add(t.extra());}
+        if(t!=null&&mode==Mode.GROUND)collectAt(pos,t.item());}
     private void digFailed(BlockPos pos,String why){if(scaffoldDig){scaffoldDig=false;mode=Mode.GROUND;column=null;columnFor=null;return;}giveUp(pos,why);}
     private void abortDig(BlockPos pos,Direction face) {
         try{action(ServerboundPlayerActionPacket.Action.ABORT_DESTROY_BLOCK,pos,face);}catch(RuntimeException ignored){}
