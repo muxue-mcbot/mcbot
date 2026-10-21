@@ -14,12 +14,22 @@
   - Forge 1.20.1：`build` 通过。共用代码加 1.20.1 层编译没有错误，37 组 `controlTest` 全过（36 组共 1864 项检查加 ActionMethodsTest），`reobfJar` 打出 SRG 名的 jar，里面有 refmap 和 manifest 的 `MixinConfigs`。
   - NeoForge 1.21.1：`build check` 照样通过，`controlTest` 的组数和每组检查数和 Forge 一样，`loaderNeutralCheck` 通过。
   - `check-compat` 和 mcp-server 的 compat、version 测试通过（McbotApi 的版本常量挪到了 `TargetPlatform`）。
-- 还没有任何游戏里的证据：1.20.1 的 jar 没在 Forge 服务器上加载过（mixin 注入点、refmap、事件要到运行时才核对），1.21.1 的隔离服实测也没重跑（要用户同意）。
+- 1.20.1 隔离服（10-22，用户同意后搭的，见下面“1.20.1 隔离服”一节）：只有核心一个模组时，jar 能加载，没有 mixin 报错。Bot 也能经 v2 控制口上线：hello 报 1.20.1／forge／47.3.33，claim 后 RCON 的 `list` 里有 Claude，observe、survival-state、look-around 都有回答，8 秒心跳里位置不动、血量满。关服时 Bot 正常下线，日志里没有异常。
+  - 只验到上线。走路、挖、放、吃、拾取、战斗、重生这些动作，都还没在 1.20.1 上跑过；横扫 mixin 和重生 mixin 只知道注入时没报错，没触发过。
+  - 1.21.1 的隔离服实测也还没重跑（要用户同意）。
 - 接着做时：
   1. origin/main 10-21 fetch 过，还是 5eb19d7。以后 main 有新提交，问用户要不要先合进来。build-speed 分支改过 `BuildTask`，它进了 main 以后，这里合并会有小冲突。
-  2. 搭 1.20.1 Forge 隔离服（Forge 47.3.33），放上 `build/libs` 里的 jar，先看能不能加载、Bot 能不能上线，再按“检查”一节挑实测脚本跑。要用户同意。
+  2. 在 1.20.1 隔离服上按“检查”一节挑实测脚本跑。52 个 `server-*-smoke.mjs` 里，14 个写死了 1.21.1 隔离服的目录，21 个写死了控制口 8766／8767，带测试玩家的写死了协议版本 1.21.1，要先加参数。要用户同意。
   3. 1.21.1 隔离服实测重跑要用户同意，“检查”一节列了哪些脚本覆盖哪一步。
   4. 什么时候合进 main（v0.1 发版前还是后）由用户定。
+
+## 1.20.1 隔离服
+
+- 目录在该 worktree 的 `runtime/serverbody-1201`（gitignore 里，不进仓库）。Forge 安装器是从官方 maven 下的 `forge-1.20.1-47.3.33-installer.jar`，放在 `runtime/forge-installer`，用 JDK 17 跑 `--installServer` 装的。
+- 端口避开 1.21.1 隔离服（25568／25578／8767）：游戏 25569、RCON 25579、控制口 8768（写在 `config/mcbot-server-control/server.json`，worldId 是 `serverbody-1201`）。平坦世界、生存、离线模式。
+- `mods` 里只有 `build/libs` 的 `mcbot-server-control-forge1201-<版本>.jar`。换 jar 前先关服。
+- 开服：在服务器目录跑 `D:\Java\jdk-17\bin\java.exe @user_jvm_args.txt @libraries/net/minecraftforge/forge/1.20.1-47.3.33/win_args.txt nogui`。关服：`MC_SERVER_DIR=<服务器目录> node scripts/rcon.mjs stop`。
+- 日志里的 `No key layers in MapLike[{}]` 是 server.properties 没写平坦世界的层设置，1.20.1 会退回默认的平坦层（Bot 站在 y -60），不影响。
 
 ## 整合包
 
