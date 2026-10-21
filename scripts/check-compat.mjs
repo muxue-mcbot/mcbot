@@ -98,12 +98,14 @@ function checkVersions(compat, coreVersion) {
 export function checkCompat(compat) {
   const problems = [];
   const core = compat.core;
-  const api = javaSources(path.join(root, core.project, 'src/main/java/com/mcbot/servercontrol/api'));
-  const pinned = /MINECRAFT\s*=\s*"([^"]+)"\s*,\s*NEOFORGE\s*=\s*"([^"]+)"/.exec(api);
-  if (!pinned) problems.push('McbotApi 里找不到 MINECRAFT / NEOFORGE');
+  // The 1.21.1 NeoForge build is the one this list describes (the 1.20.1 Forge build has its own TargetPlatform).
+  const api = javaSources(path.join(root, core.project, 'src/neoforge-1.21.1/java/com/mcbot/servercontrol/api'));
+  const pinned = /MINECRAFT\s*=\s*"([^"]+)"\s*,\s*LOADER\s*=\s*"([^"]+)"\s*,\s*LOADER_MIN\s*=\s*"([^"]+)"/.exec(api);
+  if (!pinned) problems.push('TargetPlatform 里找不到 MINECRAFT / LOADER / LOADER_MIN');
   else {
-    if (pinned[1] !== compat.platform.minecraft) problems.push(`Minecraft：清单 ${compat.platform.minecraft}，McbotApi ${pinned[1]}`);
-    if (pinned[2] !== compat.platform.loaderMin) problems.push(`NeoForge 最低版本：清单 ${compat.platform.loaderMin}，McbotApi ${pinned[2]}`);
+    if (pinned[1] !== compat.platform.minecraft) problems.push(`Minecraft：清单 ${compat.platform.minecraft}，TargetPlatform ${pinned[1]}`);
+    if (pinned[2] !== compat.platform.loader) problems.push(`加载器：清单 ${compat.platform.loader}，TargetPlatform ${pinned[2]}`);
+    if (pinned[3] !== compat.platform.loaderMin) problems.push(`NeoForge 最低版本：清单 ${compat.platform.loaderMin}，TargetPlatform ${pinned[3]}`);
   }
   for (const project of [core.project, ...compat.adapters.filter(a => a.kind === 'addon').map(a => a.project)]) {
     const range = /modId="neoforge"[\s\S]*?versionRange="\[([^,\]]+),\)"/.exec(fs.readFileSync(path.join(root, project, 'src/main/templates/META-INF/neoforge.mods.toml'), 'utf8'));

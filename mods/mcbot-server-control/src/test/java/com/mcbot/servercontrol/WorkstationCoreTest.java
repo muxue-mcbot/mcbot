@@ -1,6 +1,7 @@
 package com.mcbot.servercontrol;
 
 import com.mcbot.servercontrol.api.McbotApi;
+import com.mcbot.servercontrol.api.TargetPlatform;
 import com.mcbot.servercontrol.api.workstation.Port;
 import com.mcbot.servercontrol.api.workstation.StationLayout;
 import com.mcbot.servercontrol.platform.LoaderPlatform;
@@ -71,22 +72,28 @@ final class WorkstationCoreTest {
         refused(()->new StationLayout(Map.of(Port.RESULT,List.of(-1)),0,0),"negative slots are refused");
 
         // Loader pins: an adapter's versionsMatch follows the running loader, an unknown loader is never supported.
+        // Built from this build's TargetPlatform (NeoForge 21.1.217 on 1.21.1, Forge 47.3.33 on 1.20.1): the line is all but
+        // the last number, the build the last number.
+        String mc=TargetPlatform.MINECRAFT,loader=TargetPlatform.LOADER,lowest=TargetPlatform.LOADER_MIN;
+        String line=lowest.substring(0,lowest.lastIndexOf('.')+1);int build=Integer.parseInt(lowest.substring(line.length()));
+        String[] numbers=line.split("\\.");String nextLine=numbers[0]+"."+(Integer.parseInt(numbers[1])+1)+".";
         LoaderPlatform previous=LoaderPlatform.installedOrNull();
         try {
-            LoaderPlatform.install(fake("neoforge","neoforge",Map.of("minecraft","1.21.1","neoforge","21.1.217","examplemod","4.3.2")));
-            check(McbotApi.platformMatches()&&McbotApi.versionsMatch("examplemod","4.3.2"),"pinned NeoForge matches");
+            LoaderPlatform.install(fake(loader,loader,Map.of("minecraft",mc,loader,lowest,"examplemod","4.3.2")));
+            check(McbotApi.platformMatches()&&McbotApi.versionsMatch("examplemod","4.3.2"),"pinned loader matches");
             check(!McbotApi.versionsMatch("examplemod","4.3.1"),"other mod versions do not");
-            LoaderPlatform.install(fake("neoforge","neoforge",Map.of("minecraft","1.21.1","neoforge","21.1.229","examplemod","4.3.2")));
-            check(McbotApi.platformMatches()&&McbotApi.versionsMatch("examplemod","4.3.2"),"a newer NeoForge 21.1 build is supported");
-            for(String older:new String[]{"21.1.216","21.1.99","21.2.5","21.10.300","","beta"}) {
-                LoaderPlatform.install(fake("neoforge","neoforge",Map.of("minecraft","1.21.1","neoforge",older)));
-                check(!McbotApi.platformMatches(),"NeoForge '"+older+"' is not a supported build");
+            LoaderPlatform.install(fake(loader,loader,Map.of("minecraft",mc,loader,line+(build+12),"examplemod","4.3.2")));
+            check(McbotApi.platformMatches()&&McbotApi.versionsMatch("examplemod","4.3.2"),"a newer build of the loader line is supported");
+            // One build lower; a lower number that sorts after as text (9); the next line; a line that only starts like it; junk.
+            for(String older:new String[]{line+(build-1),line+"9",nextLine+"5",line.substring(0,line.length()-1)+"0."+(build+83),"","beta"}) {
+                LoaderPlatform.install(fake(loader,loader,Map.of("minecraft",mc,loader,older)));
+                check(!McbotApi.platformMatches(),loader+" '"+older+"' is not a supported build");
             }
-            LoaderPlatform.install(fake("neoforge","neoforge",Map.of("minecraft","1.21.1","neoforge","21.1.230-beta")));
+            LoaderPlatform.install(fake(loader,loader,Map.of("minecraft",mc,loader,line+(build+13)+"-beta")));
             check(McbotApi.platformMatches(),"a suffixed build on the line counts by its number");
-            LoaderPlatform.install(fake("neoforge","neoforge",Map.of("minecraft","1.21.2","neoforge","21.1.229")));
+            LoaderPlatform.install(fake(loader,loader,Map.of("minecraft","9.9.9",loader,line+(build+12))));
             check(!McbotApi.platformMatches(),"another Minecraft version is not supported");
-            LoaderPlatform.install(fake("fabric","fabricloader",Map.of("minecraft","1.21.1","fabricloader","0.16.5","examplemod","4.3.2")));
+            LoaderPlatform.install(fake("fabric","fabricloader",Map.of("minecraft",mc,"fabricloader","0.16.5","examplemod","4.3.2")));
             check(!McbotApi.versionsMatch("examplemod","4.3.2"),"a loader without a pin is not supported yet");
         } finally { if(previous!=null)LoaderPlatform.install(previous); }
         System.out.println("WorkstationCoreTest: "+checks+" checks passed (allocation, port layouts, loader pins)");

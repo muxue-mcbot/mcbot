@@ -28,7 +28,7 @@ final class SurfaceRouteTest {
         return true;
     }
     private static boolean through(List<SurfaceRoute.Cell> way,int x,int z){return way.stream().anyMatch(c->c.x()==x&&c.z()==z);}
-    private static SurfaceRoute.Cell end(List<SurfaceRoute.Cell> way){return way.getLast();}
+    private static SurfaceRoute.Cell end(List<SurfaceRoute.Cell> way){return way.get(way.size()-1);}
     static void run(){
         var flat=grid("00000","00000","00000","00000","00000");
         var straight=flat.plan(0,2,4.5,2.5);

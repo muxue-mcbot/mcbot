@@ -87,7 +87,7 @@ final class ModAdaptersTest {
         rejects("{\"id\":\"minecraft:x\",\"blocks\":[\"minecraft:stone\"],\"emptyHand\":true,\"consume\":[0,1],\"changes\":[\"a\"]}","empty hand cannot consume");
         List<String> problems=new ArrayList<>();
         check(JsonInteractions.parseFile("two.json","["+POT+","+POT.replace("add_oil","add_salt")+"]",problems).size()==2&&problems.isEmpty(),"a file may hold an array of declarations");
-        check(JsonInteractions.parseFile("bad.json","["+POT+",{\"id\":\"x\"}]",problems).isEmpty()&&problems.getFirst().contains("bad.json")&&problems.getFirst().contains("entry 1"),
+        check(JsonInteractions.parseFile("bad.json","["+POT+",{\"id\":\"x\"}]",problems).isEmpty()&&problems.get(0).contains("bad.json")&&problems.get(0).contains("entry 1"),
             "one broken entry skips the whole file and names it");
         problems.clear();
         check(JsonInteractions.parseFile("junk.json","{not json",problems).isEmpty()&&problems.size()==1,"malformed JSON is reported, not thrown");
@@ -100,7 +100,7 @@ final class ModAdaptersTest {
             Files.writeString(dir.resolve("interactions/pot.json"),POT);
             Files.writeString(dir.resolve("interactions/readme.txt"),"ignored");
             List<ItemInteraction> loaded=JsonInteractions.loadDirectory(dir.resolve("interactions"),problems);
-            check(loaded.size()==1&&loaded.getFirst().id().equals("examplecook:pot/add_oil")&&loaded.getFirst().kind().equals(ItemInteraction.BLOCK)&&problems.isEmpty(),"*.json files load as block interactions");
+            check(loaded.size()==1&&loaded.get(0).id().equals("examplecook:pot/add_oil")&&loaded.get(0).kind().equals(ItemInteraction.BLOCK)&&problems.isEmpty(),"*.json files load as block interactions");
         } finally {
             try(var files=Files.walk(dir)) { for(Path p:files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p); }
         }
@@ -120,7 +120,7 @@ final class ModAdaptersTest {
             List.of(ItemInteractions.COMPOSTER),List.of(new FakeInteraction("minecraft:composter/add","block"),new FakeInteraction("examplecook:pot/add_oil","block")),
             List.of(new FakeInteraction("examplecook:pot/add_oil","block"),new FakeInteraction("example:backpack/open","item")),problems);
         check(combined.containers().stream().map(ContainerAdapter::id).toList().equals(List.of("example:builtin","example:chest")),"installed containers only, built-in kept on duplicate");
-        check(combined.interactions().size()==3&&combined.interactions().getFirst()==ItemInteractions.COMPOSTER,"built-in composter wins over a JSON redefinition; add-on duplicate dropped");
+        check(combined.interactions().size()==3&&combined.interactions().get(0)==ItemInteractions.COMPOSTER,"built-in composter wins over a JSON redefinition; add-on duplicate dropped");
         check(problems.stream().filter(p->p.startsWith("duplicate")).count()==3&&problems.stream().anyMatch(p->p.contains("broken id")),"every skipped adapter is reported");
 
         // Add-on failures never pass: refusal codes are limited, exceptions become UNSUPPORTED or an unknown receipt

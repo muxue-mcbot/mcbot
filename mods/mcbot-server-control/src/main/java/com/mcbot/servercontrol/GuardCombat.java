@@ -521,12 +521,6 @@ final class GuardCombat {
         static final Set<ItemData.Kind> WEAPON=EnumSet.of(ItemData.Kind.DAMAGE,ItemData.Kind.CUSTOM_NAME,ItemData.Kind.LORE,ItemData.Kind.REPAIR_COST,ItemData.Kind.ENCHANTMENTS);
         static final Set<ItemData.Kind> SHIELD=EnumSet.of(ItemData.Kind.DAMAGE,ItemData.Kind.CUSTOM_NAME,ItemData.Kind.LORE,ItemData.Kind.REPAIR_COST,ItemData.Kind.ENCHANTMENTS,ItemData.Kind.BANNER_PATTERNS,ItemData.Kind.BASE_COLOR);
     }
-    /** A creeper's private explosion radius and fuse length, read once; the vanilla values (3 and 30) when a version hides them. */
-    private static final class CreeperFacts {
-        static final java.lang.reflect.Field RADIUS=field("explosionRadius"),MAX_SWELL=field("maxSwell");
-        static java.lang.reflect.Field field(String name){try{java.lang.reflect.Field f=Creeper.class.getDeclaredField(name);f.setAccessible(true);return f;}catch(ReflectiveOperationException|RuntimeException missing){return null;}}
-        static int read(java.lang.reflect.Field field,Creeper creeper,int vanilla){try{return field==null?vanilla:Math.max(1,field.getInt(creeper));}catch(ReflectiveOperationException|RuntimeException hidden){return vanilla;}}
-    }
     private static final List<String> TIERS=List.of("netherite","diamond","iron","stone","golden","wooden");
     /** Vanilla item and class, only known data components, only vanilla enchantments, some durability left. */
     private static boolean verified(ItemStack stack,Class<?> kind,Set<ItemData.Kind> allowed) {
@@ -596,9 +590,9 @@ final class GuardCombat {
                     int fuse=-1;double blast=0;
                     if(entity instanceof Creeper creeper) {
                         // Vanilla Creeper: explodes when `swell` reaches maxSwell (30); getSwelling(1) is swell/(maxSwell-2). The blast hurts out to twice its radius (3, doubled when charged).
-                        int max=CreeperFacts.read(CreeperFacts.MAX_SWELL,creeper,30);
+                        int max=Version.creeperMaxSwell(creeper);
                         fuse=Math.max(0,max-(int)Math.round(creeper.getSwelling(1f)*(max-2)));
-                        blast=2.0*CreeperFacts.read(CreeperFacts.RADIUS,creeper,3)*(creeper.isPowered()?2:1);
+                        blast=2.0*Version.creeperExplosionRadius(creeper)*(creeper.isPowered()?2:1);
                     }
                     result.add(new Foe(entity,entity.getUUID().toString(),type,entity.position(),distance,companionDistance,targetingCompanion,targetingSelf,
                         ranged,entity instanceof Creeper,ThreatSense.explosionPreparing(entity),flying,body.hasLineOfSight(entity),fuse,blast,charging));

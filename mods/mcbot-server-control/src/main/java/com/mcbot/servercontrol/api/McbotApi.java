@@ -10,13 +10,14 @@ import com.mcbot.servercontrol.platform.LoaderPlatform;
  *
  * <p>Register from the add-on's mod constructor (or common setup). The registry is frozen when a server starts;
  * later registrations are refused. Adapters must pin the exact versions of the adapted mod they were tested against
- * ({@link #versionsMatch}; the loader only needs to be a supported build, {@link #NEOFORGE} or a later 21.1 one)
+ * ({@link #versionsMatch}; the loader only needs to be a supported build, {@link #LOADER_MIN} or a later one of its line)
  * and answer {@code false} from {@code installed()} otherwise: anything not explicitly
  * supported stays refused. A registered adapter whose methods throw is treated as absent for that call.</p>
  */
 public final class McbotApi {
     public static final int API_VERSION = 1;
-    public static final String MINECRAFT = "1.21.1", NEOFORGE = "21.1.217";
+    /** The game version and lowest loader build this core is built for (each version folder's {@link TargetPlatform}). */
+    public static final String MINECRAFT = TargetPlatform.MINECRAFT, LOADER_MIN = TargetPlatform.LOADER_MIN;
     private static final Pattern ID = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
     private static final List<ContainerAdapter> CONTAINERS = new ArrayList<>();
     private static final List<ItemInteraction> INTERACTIONS = new ArrayList<>();
@@ -129,7 +130,7 @@ public final class McbotApi {
     }
 
     /** Lowest supported loader build by loader name; a loader not listed here is not supported. */
-    private static final Map<String, String> LOADERS = Map.of("neoforge", NEOFORGE);
+    private static final Map<String, String> LOADERS = Map.of(TargetPlatform.LOADER, LOADER_MIN);
 
     /** Installed version of a mod, or "" when it is absent (or the loader is not up yet). */
     public static String modVersion(String modId) {

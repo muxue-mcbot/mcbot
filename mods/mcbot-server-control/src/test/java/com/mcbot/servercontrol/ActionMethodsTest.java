@@ -105,7 +105,7 @@ final class ActionMethodsTest {
                 receipt(craftCase(8,2,8,256,RECIPES),8,5,false);
                 receipt(craftCase(3,2,0,256,RECIPES),4,1,false);
                 receipt(craftCase(2,0,4,256,RECIPES),2,2,false);
-                receipt(craftCase(6,6,2,256,RECIPES.reversed()),9,3,false);
+                receipt(craftCase(6,6,2,256,List.of(RECIPES.get(1),RECIPES.get(0))),9,3,false);
                 var shortfall=craftCase(17,2,2,256,RECIPES);receipt(shortfall,5,2,true);
                 check(shortfall.operation.result.get("missing").equals(List.of(6)),"remaining 12 pieces need 3 plank crafts");
                 var full=craftCase(4,2,0,0,RECIPES);receipt(full,0,0,true);

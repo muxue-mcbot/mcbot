@@ -1,0 +1,20 @@
+package com.mcbot.servercontrol.versionmixin;
+
+import com.mcbot.servercontrol.RespawnSeam;
+import com.mojang.authlib.GameProfile;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.PlayerList;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Redirect;
+
+/** Leaves the full vanilla respawn method intact, only preserving the BodyPlayer subtype (1.20.1's respawn signature). */
+@Mixin(PlayerList.class)
+abstract class PlayerListRespawnMixin {
+    @Redirect(method="respawn",at=@At(value="NEW",target="net/minecraft/server/level/ServerPlayer"),require=1)
+    private ServerPlayer mcbot$preserveBody(MinecraftServer server,ServerLevel level,GameProfile profile,ServerPlayer previous,boolean keepEverything) {
+        return RespawnSeam.replacement(server,level,profile,previous);
+    }
+}

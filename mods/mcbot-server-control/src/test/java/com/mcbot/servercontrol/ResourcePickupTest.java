@@ -117,7 +117,7 @@ final class ResourcePickupTest {
             public boolean edge(FlatRoute.Cell from,FlatRoute.Cell to){return true;}
             public boolean goal(FlatRoute.Cell cell){return PickupItem.arrivalStand(new Vec3(cell.x()+0.5,1,cell.z()+0.5),trueReach);}
         });
-        check(cells.getLast().equals(new FlatRoute.Cell(4,0)),"bounded planner chooses the interior cell with arrival margin");
+        check(cells.get(cells.size()-1).equals(new FlatRoute.Cell(4,0)),"bounded planner chooses the interior cell with arrival margin");
         Vec3 planned=new Vec3(4.5,1,0.5);
         for(double x:new double[]{-0.149,0,0.149})for(double z:new double[]{-0.149,0,0.149})check(trueReach.test(planned.add(x,0,z)),"every endpoint tolerance corner still intersects actual vanilla pickup bounds");
         View arrivalView=new View();arrivalView.feet=premature;arrivalView.target=new Vec3(4.924,1,0.5);arrivalView.reachOverride=trueReach;

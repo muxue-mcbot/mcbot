@@ -1,6 +1,7 @@
 package com.mcbot.servercontrol;
 
 import com.google.gson.*;
+import com.mcbot.servercontrol.api.TargetPlatform;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -200,7 +201,7 @@ final class ServerController implements ControlSession.Game {
     @Override public JsonObject hello() {
         List<com.mcbot.servercontrol.api.ItemInteraction> interactions=ItemInteractions.installed();
         List<String> capabilities=new ArrayList<>(CAPABILITIES);capabilities.addAll(ItemInteractions.capabilities(interactions));
-        JsonObject hello=obj("platform",obj("minecraft","1.21.1","loader","neoforge","loaderVersion",loaderVersion()),"capabilities",capabilities);
+        JsonObject hello=obj("platform",obj("minecraft",TargetPlatform.MINECRAFT,"loader",TargetPlatform.LOADER,"loaderVersion",loaderVersion()),"capabilities",capabilities);
         hello.add("interactions",ItemInteractions.ids(interactions));
         if(lastDeath!=null)hello.add("lastDeath",deathReport());
         hello.add("itemInteractions",ItemInteractions.itemIds(interactions));
@@ -932,7 +933,7 @@ final class ServerController implements ControlSession.Game {
         number(args,"x"); number(args,"y"); number(args,"z");
         return new Vec3(bounded(args,"x",0,-29_999_000,29_999_000),bounded(args,"y",0,-2048,2048),bounded(args,"z",0,-29_999_000,29_999_000));
     }
-    private static String loaderVersion() { String running=com.mcbot.servercontrol.api.McbotApi.modVersion("neoforge"); return running.isEmpty()?com.mcbot.servercontrol.api.McbotApi.NEOFORGE:running; }
+    private static String loaderVersion() { String running=com.mcbot.servercontrol.api.McbotApi.modVersion(TargetPlatform.LOADER); return running.isEmpty()?TargetPlatform.LOADER_MIN:running; }
     private static JsonObject position(Vec3 point) { return obj("x",point.x,"y",point.y,"z",point.z); }
     private static JsonObject item(int slot,ItemStack item) { return obj("slot",slot,"id",item.isEmpty()?"minecraft:air":BuiltInRegistries.ITEM.getKey(item.getItem()).toString(),"count",item.getCount()); }
 }

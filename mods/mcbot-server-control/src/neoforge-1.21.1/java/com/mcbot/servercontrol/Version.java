@@ -15,6 +15,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.breeze.Breeze;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -98,9 +99,28 @@ final class Version {
     /** A resource id from its two parts; throws on a malformed one. */
     static ResourceLocation id(String namespace, String path) { return ResourceLocation.fromNamespaceAndPath(namespace, path); }
 
+    /** The loader's convention block tag for ores (c:, shared with Fabric). */
+    static ResourceLocation oresTag() { return id("c", "ores"); }
+
+    /** The loader's convention block tag for stones. */
+    static ResourceLocation stonesTag() { return id("c", "stones"); }
+
     /** Head, chest, legs or feet: not the off hand, and not the body slot of a horse's or wolf's armour (1.20.5+). */
     static boolean armourSlot(EquipmentSlot slot) { return slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR; }
 
     /** A block entity's data as a world save writes it. */
     static CompoundTag savedData(BlockEntity entity, Level level) { return entity.saveWithoutMetadata(level.registryAccess()); }
+
+    /** A creeper's fuse length in ticks (private maxSwell); vanilla's 30 when the field cannot be read. */
+    static int creeperMaxSwell(Creeper creeper) { return CreeperFacts.read(CreeperFacts.MAX_SWELL, creeper, 30); }
+
+    /** A creeper's explosion radius (private explosionRadius), uncharged; vanilla's 3 when the field cannot be read. */
+    static int creeperExplosionRadius(Creeper creeper) { return CreeperFacts.read(CreeperFacts.RADIUS, creeper, 3); }
+
+    /** The two private creeper fields by their Mojang names (NeoForge runs with them), looked up once. */
+    private static final class CreeperFacts {
+        static final java.lang.reflect.Field RADIUS=field("explosionRadius"),MAX_SWELL=field("maxSwell");
+        static java.lang.reflect.Field field(String name){try{java.lang.reflect.Field f=Creeper.class.getDeclaredField(name);f.setAccessible(true);return f;}catch(ReflectiveOperationException|RuntimeException missing){return null;}}
+        static int read(java.lang.reflect.Field field,Creeper creeper,int vanilla){try{return field==null?vanilla:Math.max(1,field.getInt(creeper));}catch(ReflectiveOperationException|RuntimeException hidden){return vanilla;}}
+    }
 }

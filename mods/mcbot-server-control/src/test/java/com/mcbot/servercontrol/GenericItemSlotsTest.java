@@ -2,6 +2,7 @@ package com.mcbot.servercontrol;
 
 import com.google.gson.JsonParser;
 import com.mcbot.servercontrol.api.McbotApi;
+import com.mcbot.servercontrol.api.TargetPlatform;
 import com.mcbot.servercontrol.platform.LoaderPlatform;
 import java.nio.file.*;
 import java.util.*;
@@ -87,15 +88,15 @@ final class GenericItemSlotsTest {
             List<String> problems=new ArrayList<>();
             check(GenericItemSlots.load(dir.resolve(GenericItemSlots.FILE),problems).isEmpty()&&problems.isEmpty(),"no config file: nothing enabled, nothing to report");
             Files.writeString(dir.resolve(GenericItemSlots.FILE),"{\"mods\":{\"examplemod\":1}}");
-            check(GenericItemSlots.load(dir.resolve(GenericItemSlots.FILE),problems).isEmpty()&&problems.size()==1&&problems.getFirst().contains(GenericItemSlots.FILE),"broken config enables nothing and is reported");
+            check(GenericItemSlots.load(dir.resolve(GenericItemSlots.FILE),problems).isEmpty()&&problems.size()==1&&problems.get(0).contains(GenericItemSlots.FILE),"broken config enables nothing and is reported");
             Files.writeString(dir.resolve(GenericItemSlots.FILE),"{\"mods\":{\"examplemod\":\"1.2.3\",\"othermod\":\"2.0\"}}");
             problems.clear();
             LoaderPlatform previous=LoaderPlatform.installedOrNull();
             try {
-                LoaderPlatform.install(fake(Map.of("minecraft","1.21.1","neoforge","21.1.217","examplemod","1.2.3","othermod","2.1")));
+                LoaderPlatform.install(fake(Map.of("minecraft",TargetPlatform.MINECRAFT,TargetPlatform.LOADER,TargetPlatform.LOADER_MIN,"examplemod","1.2.3","othermod","2.1")));
                 Set<String> enabled=GenericItemSlots.enabled(GenericItemSlots.load(dir.resolve(GenericItemSlots.FILE),problems),McbotApi::versionsMatch,problems);
                 check(enabled.equals(Set.of("examplemod")),"only the mod at its pinned version is enabled: "+enabled);
-                check(problems.size()==1&&problems.getFirst().contains("othermod"),"a version mismatch stays off and is reported: "+problems);
+                check(problems.size()==1&&problems.get(0).contains("othermod"),"a version mismatch stays off and is reported: "+problems);
             } finally { if(previous!=null)LoaderPlatform.install(previous); }
         } finally { try(var files=Files.list(dir)){for(Path p:files.toList())Files.delete(p);} Files.delete(dir); }
 
@@ -173,8 +174,8 @@ final class GenericItemSlotsTest {
     }
     private static LoaderPlatform fake(Map<String,String> versions) {
         return new LoaderPlatform() {
-            public String loader(){return "neoforge";}
-            public String loaderModId(){return "neoforge";}
+            public String loader(){return TargetPlatform.LOADER;}
+            public String loaderModId(){return TargetPlatform.LOADER;}
             public String modVersion(String id){return versions.getOrDefault(id,"");}
             public int burnTime(ItemStack stack,RecipeType<?> type){return 0;}
         };
