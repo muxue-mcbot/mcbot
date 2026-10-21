@@ -11,15 +11,22 @@
   5. 垫片第三批：物品数据和 `ResourceLocation`；
   6. 1.20.1 层：`src/forge-1.20.1`（入口和事件桥、`LoaderPlatform`、全部垫片、四个 mixin、`mods.toml`），Forge 构建工程接上资源、mixin、refmap、reobf 和 `controlTest`。做法和两版的差别见下面的“1.20.1 层”一节。
 - 离线验证（10-21）：
-  - Forge 1.20.1：`build` 通过。共用代码加 1.20.1 层编译没有错误，37 组 `controlTest` 全过（36 组共 1864 项检查加 ActionMethodsTest），`reobfJar` 打出 SRG 名的 jar，里面有 refmap 和 manifest 的 `MixinConfigs`。
+  - Forge 1.20.1：`build` 通过。共用代码加 1.20.1 层编译没有错误，37 组 `controlTest` 全过（36 组共 1864 项检查加 ActionMethodsTest；10-22 加 `plainFood` 后 1866 项），`reobfJar` 打出 SRG 名的 jar，里面有 refmap 和 manifest 的 `MixinConfigs`。
   - NeoForge 1.21.1：`build check` 照样通过，`controlTest` 的组数和每组检查数和 Forge 一样，`loaderNeutralCheck` 通过。
   - `check-compat` 和 mcp-server 的 compat、version 测试通过（McbotApi 的版本常量挪到了 `TargetPlatform`）。
 - 1.20.1 隔离服（10-22，用户同意后搭的，见下面“1.20.1 隔离服”一节）：只有核心一个模组时，jar 能加载，没有 mixin 报错。Bot 也能经 v2 控制口上线：hello 报 1.20.1／forge／47.3.33，claim 后 RCON 的 `list` 里有 Claude，observe、survival-state、look-around 都有回答，8 秒心跳里位置不动、血量满。关服时 Bot 正常下线，日志里没有异常。
-  - 只验到上线。走路、挖、放、吃、拾取、战斗、重生这些动作，都还没在 1.20.1 上跑过；横扫 mixin 和重生 mixin 只知道注入时没报错，没触发过。
+- 1.20.1 动作实测（10-22，用户同意，挑了 chop、hunt、gap-jump 三组）：
+  - `server-chop-smoke`（discover-resources + gather-resources，挖、拾取、走过去）：7 项全过。第一次跑没过，是脚本过时：10-12 起原木要有树冠才算树（TreeScan），脚本 10-07 以后没改，现在两截树干顶上各放一块不会腐烂的树叶。
+  - `server-hunt-smoke`（hunt、换剑、保护起名字的和小羊、拒绝苦力怕和远程怪垫高、吃附魔金苹果）：加 `--skip-golem` 后全过。
+    - 吃附魔金苹果第一次被拒（`UNSAFE_FOOD`）：1.20.1 的附魔金苹果是 `EnchantedGoldenAppleItem` 类（只多了附魔光效），`FoodSafety` 只认 `Item` 和 `ItemNameBlockItem`。改成问版本层 `VersionItems.plainFood`，1.20.1 多认这一个类；`SurvivalAlphaTest` 加了两项（两版都跑，44 → 46）。换 jar 后吃下去、少一个、有伤害吸收。
+    - 3b 铁傀儡垫高打法那段失败：`NO_TARGET`，“out of reach from the stand”，垫高了但一下没打。脚本注释写着这段“未运行过”，1.21.1 上也没跑过，所以分不清是打法本身还是版本差别；要在 1.21.1 隔离服上也跑一次才知道（要用户同意）。`--skip-golem` 跳过它时报告的 limitations 会写上。
+  - `server-gap-jump-smoke`（go-to 跳 1 格沟、贴边退步助跑、跟随测试玩家过沟、2 格沟不跳、南北向沟）：9 项全过。测试玩家用 mineflayer 的 1.20.1 协议连 25569。
+  - chop 和 gap-jump 是改 `plainFood` 之前的 jar 跑的；这次只改了食物判断，没重跑。
+  - 还没在 1.20.1 上跑过的：放方块、建造、合成、熔炉、战斗（苦力怕、骷髅）、重生、横扫；横扫 mixin 和重生 mixin 只知道注入时没报错，没触发过。
   - 1.21.1 的隔离服实测也还没重跑（要用户同意）。
 - 接着做时：
   1. origin/main 10-21 fetch 过，还是 5eb19d7。以后 main 有新提交，问用户要不要先合进来。build-speed 分支改过 `BuildTask`，它进了 main 以后，这里合并会有小冲突。
-  2. 在 1.20.1 隔离服上按“检查”一节挑实测脚本跑。52 个 `server-*-smoke.mjs` 里，14 个写死了 1.21.1 隔离服的目录，21 个写死了控制口 8766／8767，带测试玩家的写死了协议版本 1.21.1，要先加参数。要用户同意。
+  2. 在 1.20.1 隔离服上按“检查”一节接着挑实测脚本跑，要用户同意。52 个 `server-*-smoke.mjs` 里只有 chop、hunt、gap-jump 三个改成了认两版隔离服（`scripts/isolated-server.mjs`，见下一节）；别的还写死 1.21.1 隔离服的目录、端口 25568、控制口或协议版本，跑之前照这三个改。
   3. 1.21.1 隔离服实测重跑要用户同意，“检查”一节列了哪些脚本覆盖哪一步。
   4. 什么时候合进 main（v0.1 发版前还是后）由用户定。
 
@@ -29,6 +36,7 @@
 - 端口避开 1.21.1 隔离服（25568／25578／8767）：游戏 25569、RCON 25579、控制口 8768（写在 `config/mcbot-server-control/server.json`，worldId 是 `serverbody-1201`）。平坦世界、生存、离线模式。
 - `mods` 里只有 `build/libs` 的 `mcbot-server-control-forge1201-<版本>.jar`。换 jar 前先关服。
 - 开服：在服务器目录跑 `D:\Java\jdk-17\bin\java.exe @user_jvm_args.txt @libraries/net/minecraftforge/forge/1.20.1-47.3.33/win_args.txt nogui`。关服：`MC_SERVER_DIR=<服务器目录> node scripts/rcon.mjs stop`。
+- 实测脚本：`scripts/isolated-server.mjs` 按服务器目录里装的加载器认出是 1.21.1（NeoForge 21.1）还是 1.20.1（Forge 1.20.1-*），核对游戏端口是不是那一版隔离服的（25568／25569），再给出测试玩家要的协议版本和端口、效果的 NBT 键（1.21.1 `active_effects`，1.20.1 `ActiveEffects`）。`MC_SERVER_DIR` 指向哪个隔离服就测哪个。实测脚本要用 bash 跑（PowerShell 跑过一次退出码 9、没有输出）：`MC_SERVER_DIR='G:\mc\muxue-mcbot-platform-1201\runtime\serverbody-1201' node scripts/server-chop-smoke.mjs --allow-fixture`。
 - 日志里的 `No key layers in MapLike[{}]` 是 server.properties 没写平坦世界的层设置，1.20.1 会退回默认的平坦层（Bot 站在 y -60），不影响。
 
 ## 整合包
@@ -204,12 +212,12 @@ $env:JAVA_HOME = 'D:\Java\jdk-21'
   - 模组的数据放进 `minecraft:custom_data`，原样保留。
   - 别的原版 NBT（`HideFlags`、`display.color`、`CustomPotionEffects`、`BlockEntityTag`……）翻不了，整个返回空，走现有的 `UNSUPPORTED`／`componentsComplete=false`，不给另一种形状。哪些键算原版，看 `VersionItems.COMPONENTS` 那张表（键名对着 1.20.1 源码核过，比如谜之炖菜是 `Effects`）；表里没有的才当模组数据，所以漏登记一个原版键，它就会被错放进 `custom_data`。
   - 1.21 会列出所有默认组件（最大堆叠、稀有度、空的附魔……），1.20.1 只列上面这些。服务端自己的比较都是同一版本前后比，运行端只按键读（没有 `minecraft:enchantments` 当作没附魔），所以不影响；但两版的 `components` 不会一字不差。
-- 食物：饱和度按点数（营养 × 系数 × 2），时长用 `getUseDuration`，炖菜（`BowlFoodItem`）吃完剩碗。
+- 食物：饱和度按点数（营养 × 系数 × 2），时长用 `getUseDuration`，炖菜（`BowlFoodItem`）吃完剩碗。哪些物品类按普通食物吃由 `VersionItems.plainFood` 定：两版都是 `Item`、`ItemNameBlockItem`，1.20.1 多一个 `EnchantedGoldenAppleItem`（1.21 里附魔金苹果就是 `Item`）。两版 `Items.java` 里带 `.food(` 的注册对过，用子类、而另一版用 `Item` 的只有附魔金苹果和三种炖菜。
 - 熔炉和酿造台的存档键（`BurnTime`、`CookTime`、`CookTimeTotal`、`BrewTime`）两版一样。
 
 **和 1.21.1 不一样、这次没改的**（要定的时候再说）
 - 约定标签：Forge 1.20.1 是 `forge:ores`、`forge:stone`，不是 `c:ores`、`c:stones`。核心认矿石和石头已经改走 `Version.oresTag`、`stonesTag`；但运行端工具说明和陪挖的提示里写的是 `#c:ores`，模型照着传，1.20.1 上这个标签多半是空的。Node 侧那一步要按版本换说明，或者服务端把 `#c:` 映射过去。
-- 炖菜：`FoodSafety` 只放行 `Item` 和 `ItemNameBlockItem` 两个类，1.20.1 的炖菜是 `BowlFoodItem`，会被当成没核过的实现（`UNVERIFIED_FOOD_IMPLEMENTATION`）。1.21.1 上炖菜能吃。
+- 炖菜：`FoodSafety` 只放行 `Item` 和 `ItemNameBlockItem` 两个类，1.20.1 的炖菜是 `BowlFoodItem`，会被当成没核过的实现（`UNVERIFIED_FOOD_IMPLEMENTATION`）。1.21.1 上炖菜能吃。要放开只差在 1.20.1 的 `plainFood` 里加 `BowlFoodItem`，但它吃完换碗那一步没进游戏试过。
 - 物品槽：Forge 1.20.1 的物品能力只挂在方块实体上（`ForgePlatform.itemSlots`），NeoForge 1.21 还会问方块本身。
 - 加载器版本：`McbotApi.platformMatches` 认“最低版本的前两段相同、最后一段不小于它”，Forge 是 `47.3.x`（≥ 33）。47.4.x 也是 1.20.1，但现在会被当成不支持。整合包用的是 47.3.33，不受影响。
 - 暂停：1.20.1 只在客户端的内置服务器上有暂停标志，`Version.paused` 给 false。没开局域网的单人世界才会暂停，而 `HostingRules` 本来就拒绝没开局域网的世界。
