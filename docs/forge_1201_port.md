@@ -154,7 +154,7 @@ $env:JAVA_HOME = 'D:\Java\jdk-21'
   - 按这些键读的有：client-runtime 的 `events.ts`、`survival-tasks.ts`，`SurvivalActions`、`ItemInteractions`（`minecraft:damage`），还有实测脚本。
   - 1.20.1 的 `VersionItems.encodeData` 要把 NBT 翻成同样的键和形状。已知的几种照着翻：损耗、附魔、存储附魔、改名、修理花费、药水。别的 NBT 翻不了就让它失败，走现有的 UNSUPPORTED 或 `componentsComplete=false`，不能随手给出另一种形状。
 
-**jar 名**：现在构建出来叫 `mcbot-server-control-forge1201-<版本>.jar`，不能也叫 `mcbot-server-control-<版本>.jar`。WebUI 和 `start-server-play.mjs` 按 `^mcbot-server-control-.*\.jar$` 找核心，名字要能分出版本，到 Node 侧那一步再定。
+**jar 名**：现在构建出来叫 `mcbot-server-control-forge1201-<版本>.jar`。WebUI 和 `start-server-play.mjs` 按 `^mcbot-server-control-.*\.jar$` 找核心，这个名字也会被当成核心，分不出版本。要改的是 Node 侧的匹配和插件页的版本判断，到 Node 侧那一步再定。
 
 **顺序**
 1. 共用代码改成 Java 17 写法（10-21 已提交）：
@@ -176,11 +176,12 @@ $env:JAVA_HOME = 'D:\Java\jdk-21'
 
 **事件桥**（`src/forge-1.20.1/.../McbotServerControl.java`）：优先级和“已取消的也收”照 1.21.1。和 NeoForge 不一样的地方：
 - 拾取前：Forge 的 `EntityItemPickupEvent` 可以取消，模组（背包的拾取升级）就是靠取消它拦下原版拾取的。所以两次调用都注册成“已取消的也收”，`vanillaPickupStopped` 取 `isCanceled()`。
-- 拾取后：`PlayerEvent.ItemPickupEvent` 只给拾起的那部分，原来的堆叠按 `ItemEntity.playerTouch` 的写法拼回来（拾起的加上地上剩下的）。
+- 拾取后：`PlayerEvent.ItemPickupEvent` 只给拾起的那部分，原来的堆叠按 `ItemEntity.playerTouch` 的写法拼回来（拾起的加上地上剩下的）。别的模组让拾取前的事件答 `ALLOW` 时，物品不进背包，拾起数是 0（`getStack()` 是空堆叠），这种不往下传。
 - 吃完：Forge 的事件没有手，用 `getUsedItemHand()`。`stopUsingItem` 在事件之后才调，这时还取得到。
 - 受伤后：Forge 1.20.1 的 `LivingDamageEvent` 在扣血之前发（护甲和别的模组都算过了）。LOWEST、不收已取消的，基本等于“会扣掉的伤害”。
 - 即将受伤：`LivingAttackEvent`（保护和误伤两道都挂在它上面）。
 - 横扫：Forge 1.20.1 没有横扫事件，而且横扫是先击退再伤害，只靠伤害那道挡不住击退。用 `PlayerSweepMixin` 改 `Player.attack` 里唯一一处 `canPerformAction(SWORD_SWEEP)`：Bot 在单目标防卫里时答“不能横扫”。
+  - 这是 `@Redirect`、`require=1`：别的模组也 redirect 同一处调用的话，加载时会直接失败。整合包里的 Better Combat 1.8.6 也改 `Player.attack`，看过它的字节码：横扫那处用的是 `@ModifyVariable`（存横扫布尔值那一步），另外 redirect 的是取手上物品的调用，和我们不是同一个注入点，应该能共存。没在运行时核过，上整合包前要看一眼加载日志。
 - tick：`TickEvent.ServerTickEvent` 只取 START。
 
 **物品数据**（`VersionItems`）
@@ -191,7 +192,7 @@ $env:JAVA_HOME = 'D:\Java\jdk-21'
 - `encodeData`（线上协议的 `components`）：
   - 照着翻的：损耗、修理花费、附魔、存储附魔（`{levels: {...}}`）、改名和说明（纯文字给字符串，带样式的给复合标签）、药水（`potion`、`custom_color`）。可损耗物品总带 `minecraft:damage`，药水和药箭总带 `minecraft:potion_contents`，和 1.21 列出默认组件一样。
   - 模组的数据放进 `minecraft:custom_data`，原样保留。
-  - 别的原版 NBT（`HideFlags`、`display.color`、`CustomPotionEffects`、`BlockEntityTag`……）翻不了，整个返回空，走现有的 `UNSUPPORTED`／`componentsComplete=false`，不给另一种形状。
+  - 别的原版 NBT（`HideFlags`、`display.color`、`CustomPotionEffects`、`BlockEntityTag`……）翻不了，整个返回空，走现有的 `UNSUPPORTED`／`componentsComplete=false`，不给另一种形状。哪些键算原版，看 `VersionItems.COMPONENTS` 那张表（键名对着 1.20.1 源码核过，比如谜之炖菜是 `Effects`）；表里没有的才当模组数据，所以漏登记一个原版键，它就会被错放进 `custom_data`。
   - 1.21 会列出所有默认组件（最大堆叠、稀有度、空的附魔……），1.20.1 只列上面这些。服务端自己的比较都是同一版本前后比，运行端只按键读（没有 `minecraft:enchantments` 当作没附魔），所以不影响；但两版的 `components` 不会一字不差。
 - 食物：饱和度按点数（营养 × 系数 × 2），时长用 `getUseDuration`，炖菜（`BowlFoodItem`）吃完剩碗。
 - 熔炉和酿造台的存档键（`BurnTime`、`CookTime`、`CookTimeTotal`、`BrewTime`）两版一样。

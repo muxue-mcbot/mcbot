@@ -155,7 +155,8 @@ final class VersionItems {
         Map.entry("RepairCost", "minecraft:repair_cost"), Map.entry("display.Name", "minecraft:custom_name"),
         Map.entry("display.Lore", "minecraft:lore"), Map.entry("display.color", "minecraft:dyed_color"),
         Map.entry("display.MapColor", "minecraft:map_color"), Map.entry("BlockEntityTag.Patterns", "minecraft:banner_patterns"),
-        Map.entry("BlockEntityTag.Base", "minecraft:base_color"), Map.entry("Unbreakable", "minecraft:unbreakable"),
+        Map.entry("BlockEntityTag.Base", "minecraft:base_color"), Map.entry("BlockEntityTag", "minecraft:block_entity_data"),
+        Map.entry("Unbreakable", "minecraft:unbreakable"),
         Map.entry("HideFlags", "minecraft:hide_additional_tooltip"), Map.entry("CustomModelData", "minecraft:custom_model_data"),
         Map.entry("AttributeModifiers", "minecraft:attribute_modifiers"), Map.entry("CanDestroy", "minecraft:can_break"),
         Map.entry("CanPlaceOn", "minecraft:can_place_on"), Map.entry("EntityTag", "minecraft:entity_data"),
@@ -164,12 +165,14 @@ final class VersionItems {
         Map.entry("Explosion", "minecraft:firework_explosion"), Map.entry("Items", "minecraft:bundle_contents"),
         Map.entry("ChargedProjectiles", "minecraft:charged_projectiles"), Map.entry("Charged", "minecraft:charged_projectiles"),
         Map.entry("map", "minecraft:map_id"), Map.entry("Decorations", "minecraft:map_decorations"),
+        Map.entry("map_scale_direction", "minecraft:map_post_processing"), Map.entry("map_to_lock", "minecraft:map_post_processing"),
         Map.entry("LodestonePos", "minecraft:lodestone_tracker"), Map.entry("LodestoneDimension", "minecraft:lodestone_tracker"),
-        Map.entry("LodestoneTracked", "minecraft:lodestone_tracker"), Map.entry("effects", "minecraft:suspicious_stew_effects"),
+        Map.entry("LodestoneTracked", "minecraft:lodestone_tracker"), Map.entry("Effects", "minecraft:suspicious_stew_effects"),
         Map.entry("instrument", "minecraft:instrument"), Map.entry("Recipes", "minecraft:recipes"),
         Map.entry("DebugProperty", "minecraft:debug_stick_state"), Map.entry("pages", "minecraft:written_book_content"),
         Map.entry("title", "minecraft:written_book_content"), Map.entry("author", "minecraft:written_book_content"),
-        Map.entry("generation", "minecraft:written_book_content"), Map.entry("resolved", "minecraft:written_book_content"));
+        Map.entry("generation", "minecraft:written_book_content"), Map.entry("resolved", "minecraft:written_book_content"),
+        Map.entry("filtered_title", "minecraft:written_book_content"), Map.entry("filtered_pages", "minecraft:written_book_content"));
 
     /** Armour points and toughness the stack adds worn in this slot: {armour, toughness}, flat additions only. */
     static double[] armourPoints(ItemStack stack, EquipmentSlot slot) {

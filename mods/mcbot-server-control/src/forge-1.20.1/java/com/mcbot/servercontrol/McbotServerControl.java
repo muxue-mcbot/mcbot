@@ -90,7 +90,9 @@ public final class McbotServerControl {
     }
     // Forge gives the picked-up part; the stack before is that plus what is left on the ground.
     private void pickup(PlayerEvent.ItemPickupEvent event) {
-        if(controller==null) return;
+        // Nothing picked up (another mod answered ALLOW: the item is taken without entering the inventory); picked is then
+        // ItemStack.EMPTY, whose count must not be set.
+        if(controller==null||event.getStack().isEmpty()) return;
         ItemStack picked=event.getStack(),left=event.getOriginalEntity().getItem(),original=picked.copy();
         original.setCount(picked.getCount()+left.getCount());
         controller.receivePickup(event.getEntity(),event.getOriginalEntity(),original,left);
