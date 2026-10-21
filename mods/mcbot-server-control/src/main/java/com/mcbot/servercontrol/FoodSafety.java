@@ -19,9 +19,8 @@ final class FoodSafety {
     static Profile assess(ItemStack stack,ServerPlayer player) {
         Food food=VersionItems.food(stack,player);
         if(food==null) return new Profile(null,false,false,"NOT_FOOD");
-        // Plantable food (carrot, potato, sweet berries) is an ItemNameBlockItem; eaten from the hand it is plain Item food.
-        Class<?> kind=stack.getItem().getClass();
-        String reason=reason(BuiltInRegistries.ITEM.getKey(stack.getItem()).getNamespace().equals("minecraft"),kind==Item.class||kind==ItemNameBlockItem.class,
+        // Which exact item classes eat as plain Item food differs by version (VersionItems#plainFood).
+        String reason=reason(BuiltInRegistries.ITEM.getKey(stack.getItem()).getNamespace().equals("minecraft"),VersionItems.plainFood(stack.getItem().getClass()),
             // Golden apples: their effects (regeneration, absorption, resistance, fire resistance) only help; still precious below.
             food.nutrition(),food.saturation(),food.eatDurationTicks(),food.effects()&&!precious(stack));
         if(reason==null&&food.usingConvertsTo().isPresent()) {

@@ -19,6 +19,7 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemNameBlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
@@ -152,6 +153,11 @@ final class VersionItems {
         FoodProperties food = stack.getFoodProperties(eater);
         if (food == null) return null;
         return new FoodSafety.Food(food.nutrition(), food.saturation(), food.eatDurationTicks(), !food.effects().isEmpty(), food.canAlwaysEat(), food.usingConvertsTo());
+    }
+
+    /** Whether an item of this exact class eats as plain Item food: Item, or a plantable crop (ItemNameBlockItem) eaten from the hand. */
+    static boolean plainFood(Class<?> kind) {
+        return kind == Item.class || kind == ItemNameBlockItem.class;
     }
 
     /** The id of data on the stack that is never saved, or null when there is none. */

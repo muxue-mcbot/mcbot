@@ -198,6 +198,15 @@ final class VersionItems {
         return new FoodSafety.Food(nutrition, nutrition * food.getSaturationModifier() * 2.0F, stack.getUseDuration(), !food.getEffects().isEmpty(), food.canAlwaysEat(), left);
     }
 
+    /**
+     * Whether an item of this exact class eats as plain Item food: Item, a plantable crop (ItemNameBlockItem) eaten from
+     * the hand, or the enchanted golden apple, whose EnchantedGoldenAppleItem only adds the glint (1.21 makes it a plain
+     * Item). Stews' BowlFoodItem stays out: its bowl swap has not been tried in game.
+     */
+    static boolean plainFood(Class<?> kind) {
+        return kind == Item.class || kind == ItemNameBlockItem.class || kind == EnchantedGoldenAppleItem.class;
+    }
+
     /** The id of data on the stack that is never saved, or null when there is none (1.20.1 saves all of a stack's NBT). */
     static String transientData(ItemStack stack) { return null; }
 

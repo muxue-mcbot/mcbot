@@ -10,6 +10,8 @@ final class SurvivalAlphaTest {
     private static int checks;
     private static void check(boolean ok,String message){checks++;if(!ok)throw new AssertionError(message);}
     private static void errorCode(String code,Runnable action){checks++;try{action.run();throw new AssertionError("Expected "+code);}catch(Protocol.Error failure){if(!failure.code.equals(code))throw failure;}}
+    /** A vanilla item class by simple name, loaded without initializing it, or null when this version has none. */
+    private static Class<?> itemClass(String name){try{return Class.forName("net.minecraft.world.item."+name,false,SurvivalAlphaTest.class.getClassLoader());}catch(ClassNotFoundException missing){return null;}}
     private static JsonObject stack(String id,int count){return count==0?obj("id","minecraft:air","count",0,"components",obj()):obj("id",id,"count",count,"components",obj(),"maxStackSize",64);}
     private static final class View implements NativeFoodUse.View {
         int selected=2,food=10,stops;float saturation=1;boolean using=true,mainHand=true,allowed=true,inventoryFault;
@@ -58,6 +60,11 @@ final class SurvivalAlphaTest {
         after.get(1).getAsJsonObject().addProperty("count",99);check(!InventorySwap.exact(before,after,3,0),"unrelated native inventory mutation prevents an exact swap success");
         check(FoodSafety.reason(true,true,4,4.8f,32,false)==null,"ordinary effect-free verified food facts are admitted");
         check(FoodSafety.reason(true,false,4,4.8f,32,false)!=null,"special consume implementation facts are not auto-admitted");
+        check(VersionItems.plainFood(net.minecraft.world.item.Item.class)&&VersionItems.plainFood(net.minecraft.world.item.ItemNameBlockItem.class)
+            &&!VersionItems.plainFood(net.minecraft.world.item.ChorusFruitItem.class)&&!VersionItems.plainFood(net.minecraft.world.item.HoneyBottleItem.class),"plain Item food and hand-eaten crops eat as plain food; chorus fruit and honey do not");
+        // 1.20.1 only: the enchanted golden apple has its own (glint-only) class, stews eat through BowlFoodItem.
+        Class<?> enchantedApple=itemClass("EnchantedGoldenAppleItem"),stew=itemClass("BowlFoodItem");
+        check((enchantedApple==null||VersionItems.plainFood(enchantedApple))&&(stew==null||!VersionItems.plainFood(stew)),"the enchanted golden apple eats as plain food on every version; stews stay out");
         check(FoodSafety.reason(true,true,4,4.8f,32,true)!=null,"food with effects is not auto-admitted");
         check(FoodSafety.precious("minecraft:golden_apple")&&FoodSafety.precious("minecraft:enchanted_golden_apple")&&!FoodSafety.precious("minecraft:bread")&&!FoodSafety.precious("minecraft:rotten_flesh"),"only golden apples are precious");
         check(FoodSafety.reason(true,true,4,9.6f,32,false)==null,"effect-free golden apple facts stay safe (precious is a flag, not a refusal)");
