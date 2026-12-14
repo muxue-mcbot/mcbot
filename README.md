@@ -19,7 +19,7 @@
 
 ## 现在能做什么
 
-范围：MC 1.21.1 / NeoForge 21.1.217 及以上（21.1 线，实测用 21.1.217）、独立服务器或开了局域网的单人世界（[单人模式](docs/singleplayer_design.md)）、单 Bot、本机 Agent。2026-10-05 首版受限试玩已验收（[验收记录](docs/archive/server_alpha_release_validation.md)）。测试版安装包 0.0.1～0.0.5 已发布，下载和更新说明在网站 https://mcbot.muxueuma.com/（GitHub Releases 备用）。
+范围：MC 1.21.1 / NeoForge 21.1.217 及以上（21.1 线，实测用 21.1.217）、独立服务器或开了局域网的单人世界（[单人模式](docs/singleplayer_design.md)）、单 Bot、本机 Agent。2026-10-05 首版受限试玩已验收（[验收记录](docs/archive/server_alpha_release_validation.md)）。当前公开测试版为 [0.0.6](https://github.com/muxue-mcbot/mcbot/releases/tag/app-v0.0.6)，下载和更新说明在网站 https://mcbot.muxueuma.com/（GitHub Releases 备用）。
 
 - 跟随、等待、坐下、跟随时捡指定物品、跟着玩家陪挖附近的矿；玩家走远了自己去找，看不到的玩家只告诉 AI 大致方向和距离；可以边做边聊天，游戏里说“等一下”暂停、说“停”取消
 - 单格挖放、标准容器、走近取物再交还
@@ -32,14 +32,14 @@
 - 托管启动时角色死了会先原生重生；WebUI 托管途中死了原地复活后自动接上，去捡死亡掉落、接上之前的跟随和保护
 - 合成和烧炼；切石机、酿造台；烧东西、酿药默认放好就走，好了（或没燃料停了）通知 AI 回来取，酿药每段好了回来加下一段的料；附魔台、铁砧、砂轮、锻造台、织布机、制图台（先预览、问过玩家再做）
 - 记住地点、回家，最远 2000 格分段走（地表粗路线、游泳过河）
-- 建筑：按蓝图逐格放，够不着就垫高，能上楼板和屋顶，两层木屋一次盖对约 94%
+- 建筑支持按蓝图施工。开发版增加了[设计、预览和通行检查](docs/building_design.md)，[复杂两层住宅](docs/two_storey_build.md)的上层和屋顶仍可能无法完工。
 - 种地：收熟的作物、捡掉落、原地补种，可以播种和用骨粉（模组作物按 `#minecraft:crops` 认）；用水桶倒水舀水、用锄头在水边开新地；喂动物繁殖
 - 手持物品右键方块（`interact-block`）和对空使用（`use-item`），按登记的交互放行，内置的只有原版堆肥桶
 - 内容 Mod：Iron Furnaces 普通铁炉（独立附属模组 [mcbot-iron-furnaces](mods/mcbot-iron-furnaces/README.md)）；示例附属模组：[森罗厨房](mods/mcbot-kaleidoscope-cookery/README.md)（炒锅做菜）、[Sophisticated Backpacks](mods/mcbot-sophisticated-backpacks/README.md)（打开背包、放置的背包当容器、拾取升级记账）、[Yes Steve Model](mods/mcbot-yes-steve-model/README.md)（在 WebUI 里选模型、播模型动画）、[农夫乐事](mods/mcbot-farmers-delight/README.md)（砧板、厨锅、炉灶、平底锅、蘑菇菌落、橱柜和篮子、番茄藤，隔离服实测过，还没用真实模型试玩）。服主还能按 Mod 打开通用物品槽适配，让 Bot 不开界面放料、取成品（森罗厨房的油壶、石磨、竹筛、茶壶实测过）。别的 Mod 可以写附属模组或 JSON 声明来适配（[Mod 适配接口](docs/mod_adapters.md)）。支持的 Mod、确切版本和官方下载地址统一写在 [compat.json](compat.json)
 
 Agent：Claude Code、Codex、DeepSeek Harness（dsh，可直接用桌面版自带的；2026-10-06 隔离服真实模型实测通过）。
 
-还没有：正式版 v0.1（版本号 0.1.1；现在发的是测试版 0.0.x）、自主行动、原生 API、多版本。详见[交付计划](docs/delivery_plan.md)。
+[Forge 1.20.1 核心](docs/forge_1201_port.md)已进入主线开发，尚未开放安装。正式版 v0.1（版本号 0.1.1）、自主行动和原生 API 仍在[交付计划](docs/delivery_plan.md)中。
 
 日常从本机 WebUI 启动：运行 `node scripts/webui.mjs --open`，在「配置」页保存 Agent、账号、模型、思考强度、记忆目录、保护玩家、外观等设置，一键启动托管；「监控」页看 Bot 状态、游戏聊天、AI 回复和工具调用，也能叫停（急停）或停止托管；「插件」页按 `compat.json` 安装核心模组、装卸适配（核心不在这里卸载）、开关「给 AI 使用」；「记忆」页看和删角色的记忆（[说明](docs/webui.md)）。命令行入口是 `scripts/start-server-play.mjs`（只要 Node；`start-server-play.ps1` 转调它），WebUI 也是调用它。工具清单以 `client-runtime/tool-registry.json` 为准（数量见 [AGENT.md](AGENT.md)，按服务器声明的能力裁剪），不代表所有 Mod 或服务器都能用。
 
