@@ -43,8 +43,8 @@ import static com.mcbot.servercontrol.NativeWorkstation.*;
  * Properties the neighbours decide (stair corners, fence connections, waterlogging...) are not compared. The body
  * clicks while sneaking, so a chest or door it builds against is never opened. It walks to a spot within reach
  * (never inside a block still to be placed); out of reach it pillars up on spare blocks, clicks against a
- * temporary block where a spot has nothing to click on, steps onto floors it built (and places what it can from up there
- * before coming down), and digs all of that back afterwards. It never walls itself in: a block that would leave it shut
+ * temporary block where a spot has nothing to click on, steps onto floors it built (and places what it can from up there,
+ * pillaring up from the floor for what is higher, before coming down), and digs all of that back afterwards. It never walls itself in: a block that would leave it shut
  * in where it stands is placed from outside that pocket; shut in all the same (by an earlier call), it digs out through
  * blocks of the build and puts them back; sunk in a cauldron or the like, it jumps out.
  * It builds no scaffold corridors: what still cannot be reached is reported.
@@ -331,7 +331,7 @@ final class BuildTask implements BodyTask {
                 if(key>bestKey||key==bestKey&&d>=bestDistance)continue;Click c=clickFrom(feet,t);if(c!=null){best=t;bestClick=c;bestKey=key;bestDistance=d;}}
             if(best!=null){player.stopInput();place(best,bestClick);cooldown=1;return;}
             if(stepOff())return;
-            if(columnFor instanceof Target ct&&places.contains(ct)){waiting.add(ct);whyWaiting.putIfAbsent(ct,"not placeable even from a scaffold");}
+            if(columnFor instanceof Target ct&&places.contains(ct))setAside(ct,"not placeable even from a scaffold");
             if(columnFor instanceof BlockPos cp&&digs.contains(cp))failDig(cp,"not reachable even from a scaffold");
             note("down from "+scaffold.size());mode=Mode.DESCENDING;return;
         }
@@ -406,10 +406,12 @@ final class BuildTask implements BodyTask {
         List<BlockPos> bases=new ArrayList<>();
         // Not in the pocket a block would shut the body in (shutIn): it comes back down the column into it.
         Set<BlockPos> pocket=work instanceof Target t?pockets.getOrDefault(t,Set.of()):Set.of();
-        for(int dx=-4;dx<=4;dx++)for(int dz=-4;dz<=4;dz++)for(int dy=-MAX_SCAFFOLD-1;dy<=0;dy++){BlockPos c=near.offset(dx,dy,dz);if(unreachableSpots.contains(c)||pocket.contains(c))continue;Vec3 f=standable(c);if(f!=null&&Math.abs(f.y-c.getY())<1e-6&&emptyCell(c))bases.add(c);}
+        Vec3 from=player.position();int level=player.blockPosition().getY();
+        // Up on a floor stepped onto from a column: only bases on that floor (going down any other way loses the way back).
+        boolean up=!leftColumns.isEmpty();
+        for(int dx=-4;dx<=4;dx++)for(int dz=-4;dz<=4;dz++)for(int dy=-MAX_SCAFFOLD-1;dy<=0;dy++){BlockPos c=near.offset(dx,dy,dz);if(unreachableSpots.contains(c)||pocket.contains(c)||up&&Math.abs(c.getY()-level)>1)continue;Vec3 f=standable(c);if(f!=null&&Math.abs(f.y-c.getY())<1e-6&&emptyCell(c))bases.add(c);}
         // Bases on the floor the body stands on first (up on the first floor, the stairs down may be far or not built
         // yet), then the lowest (the ground), then the nearest; the lowest column there.
-        Vec3 from=player.position();int level=player.blockPosition().getY();
         bases.sort(Comparator.comparingInt((BlockPos c)->Math.abs(c.getY()-level)<=1?0:1).thenComparingInt(c->c.getY()).thenComparingDouble(c->Vec3.atBottomCenterOf(c).distanceToSqr(from)));
         Item item=scaffoldItem(1);if(item==null){if(work instanceof Target t)whyWaiting.putIfAbsent(t,"too high to reach and no spare blocks (dirt, planks...) to stand on");return false;}
         int tried=0;
@@ -434,7 +436,7 @@ final class BuildTask implements BodyTask {
     private void rise() {
         int level=scaffold.size();
         if(level>=columnHeight&&player.onGround()){player.stopInput();mode=Mode.UP;return;}
-        if(now()>stepDeadline){player.stopInput();if(++riseTries>2){mode=Mode.DESCENDING;if(columnFor instanceof Target ct){waiting.add(ct);whyWaiting.putIfAbsent(ct,"could not pillar up");}else if(columnFor instanceof BlockPos cp&&digs.contains(cp))failDig(cp,"could not pillar up");return;}leftGround=false;risePlaced=false;stepDeadline=now()+3000;return;}
+        if(now()>stepDeadline){player.stopInput();if(++riseTries>2){mode=Mode.DESCENDING;if(columnFor instanceof Target ct)setAside(ct,"could not pillar up");else if(columnFor instanceof BlockPos cp&&digs.contains(cp))failDig(cp,"could not pillar up");return;}leftGround=false;risePlaced=false;stepDeadline=now()+3000;return;}
         BlockPos cell=column.above(level);
         if(risePlaced){player.jumpInput(false);if(player.onGround()){scaffold.add(cell);scaffoldUsed++;risePlaced=false;leftGround=false;stepDeadline=now()+3000;}return;}
         if(!hold(s->plain(s)&&s.is(scaffoldItem))){mode=Mode.DESCENDING;return;}
@@ -520,13 +522,17 @@ final class BuildTask implements BodyTask {
         player.jumpInput(player.onGround()&&(d.y>0.6||jumpOut));
         player.moveInput(d.x,d.z,(float)Math.min(1,d.horizontalDistance()/0.4));
     }
-    /** The work up here is done: walk back onto the top of a column stepped off from and come down it. False when none is left. */
+    /**
+     * The work up here is done: walk back onto the top of a column stepped off from and come down it, the last one first
+     * (one put up from a floor leads back down to that floor). False when none is left. Down one, what was out of reach
+     * from up there is tried again from where it lands.
+     */
     private boolean returnToColumn() {
         leftColumns.removeIf(l->{l.cells().removeIf(p->!level().getBlockState(p).is(((BlockItem)l.item()).getBlock()));return l.cells().isEmpty();});
         if(leftColumns.isEmpty())return false;
-        Left l=leftColumns.getFirst();BlockPos stand=l.cells().getLast().above();
+        Left l=leftColumns.getLast();BlockPos stand=l.cells().getLast().above();
         if(player.onGround()&&player.blockPosition().equals(stand)) {
-            stopWalking();player.stopInput();returning=null;leftColumns.removeFirst();
+            stopWalking();player.stopInput();returning=null;leftColumns.removeLast();goBack=false;waitingUp.clear();
             scaffold.clear();scaffold.addAll(l.cells());scaffoldItem=l.item();column=l.cells().getFirst();
             note("back on a scaffold: down from "+scaffold.size());count("backOnScaffold");mode=Mode.DESCENDING;return true;
         }
@@ -836,7 +842,7 @@ final class BuildTask implements BodyTask {
         if(spot==null||!goal.test(spot)) {
             if(navigation!=null)navigation.stop();navigation=null;
             spot=standSpot(work instanceof Target t?t.pos():work instanceof ItemEntity e?e.blockPosition():(BlockPos)work,goal);
-            if(spot==null&&!(work instanceof ItemEntity)&&mode==Mode.GROUND&&leftColumns.isEmpty()&&planColumn(work instanceof Target t?t.pos():(BlockPos)work,goal,work)){stopWalking();mode=Mode.TO_COLUMN;count("column");note("scaffold "+columnHeight+" at "+column.toShortString()+" for "+label(work));return;}
+            if(spot==null&&!(work instanceof ItemEntity)&&mode==Mode.GROUND&&(leftColumns.isEmpty()||aboveFloor(work))&&planColumn(work instanceof Target t?t.pos():(BlockPos)work,goal,work)){stopWalking();mode=Mode.TO_COLUMN;count("column");if(!leftColumns.isEmpty())count("floorColumn");note("scaffold "+columnHeight+" at "+column.toShortString()+" for "+label(work));return;}
             // Every spot left was found unreachable: one of them up on a roof may still be climbed onto.
             if(spot==null&&work instanceof Target t&&leftColumns.isEmpty()){Vec3 up=standSpot(t.pos(),goal,true);if(up!=null){stopWalking();if(climbTo(up,work))return;}}
             if(spot==null){giveUp(work,"no place to stand within reach");return;}
@@ -882,20 +888,34 @@ final class BuildTask implements BodyTask {
         if(support.isEmpty())return null;
         return new Vec3(cell.getX()+0.5,cell.getY()-1+support.max(Direction.Axis.Y),cell.getZ()+0.5);
     }
+    /** Columns put up from a floor for each block: twice at most, so one that leads nowhere is not put up for ever (kept all along, unlike columnTries). */
+    private final Map<Target,Integer> floorColumnTries=new HashMap<>();
+    /**
+     * Up on a floor stepped onto from a column, a block at the floor's level or above: a column from the floor may reach it
+     * (counted here, see floorColumnTries).
+     */
+    private boolean aboveFloor(Object work){return work instanceof Target t&&t.pos().getY()>=player.blockPosition().getY()&&floorColumnTries.merge(t,1,Integer::sum)<=2;}
+    /** Out of reach for now: up on a floor stepped onto, tried again further down (waitingUp); on the ground, waits for something to change. */
+    private void setAside(Target t,String why){if(leftColumns.isEmpty()){waiting.add(t);whyWaiting.putIfAbsent(t,why);}else{waitingUp.add(t);count("notFromUp");}}
     private void giveUp(Object work,String why) {
         if(work instanceof ItemEntity e){stopWalking();lostDrops.add(e.getUUID());return;}
         giveUps.merge(why,1,Integer::sum);
         // Cannot get back onto a column stepped off from: dig it from wherever it can be reached instead.
         if(work instanceof BlockPos p&&p.equals(returning)) {
             stopWalking();note("give up the way back to a scaffold: "+why);returning=null;
-            Left l=leftColumns.removeFirst();for(BlockPos c:l.cells()){helperDigs.add(c);columnDigs.add(c);if(!digs.contains(c))digs.add(c);}
+            Left l=leftColumns.removeLast();for(BlockPos c:l.cells()){helperDigs.add(c);columnDigs.add(c);if(!digs.contains(c))digs.add(c);}
             return;
         }
         // Up on a floor stepped onto from a column, and this cannot be reached from up here: set aside while the rest
         // up here is placed (frontier), then back down that column (leaving the floor any other way loses the way back
-        // to it) to try it again from below. A block to dig goes back down at once.
+        // to it) to try it again from below. A block to dig goes back down at once. One at the floor's level or above
+        // gets a column from the floor first: no column from below gets through the floor.
         if(!leftColumns.isEmpty()&&mode==Mode.GROUND) {
+            Predicate<Vec3> reach=walkGoal;
             stopWalking();
+            if(work instanceof Target t&&reach!=null&&!why.startsWith("no place to stand")&&aboveFloor(t)&&planColumn(t.pos(),reach,t)){
+                mode=Mode.TO_COLUMN;count("column");count("floorColumn");note("scaffold "+columnHeight+" at "+column.toShortString()+" on the floor for "+label(t));return;
+            }
             if(work instanceof Target t){waitingUp.add(t);count("notFromUp");return;}
             note("back to the scaffold first, for "+label(work)+" ("+why+")");count("goBack");goBack=true;return;
         }
@@ -910,7 +930,7 @@ final class BuildTask implements BodyTask {
             }
             column=null;columnFor=f;
             String reason="could not reach a spot for a scaffold ("+why+")";
-            if(columnFor instanceof Target ct){waiting.add(ct);whyWaiting.putIfAbsent(ct,reason);}else if(columnFor instanceof BlockPos cp&&digs.contains(cp))failDig(cp,reason);
+            if(columnFor instanceof Target ct)setAside(ct,reason);else if(columnFor instanceof BlockPos cp&&digs.contains(cp))failDig(cp,reason);
             column=null;columnFor=null;return;
         }
         // A spot that could not be walked to (up on the roof, behind the walls): try standing on a scaffold instead.
