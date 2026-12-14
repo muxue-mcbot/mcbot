@@ -14,7 +14,6 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.animal.IronGolem;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.monster.*;
-import net.minecraft.world.entity.monster.breeze.Breeze;
 import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.ClickType;
@@ -95,7 +94,7 @@ final class HuntTask implements BodyTask {
     static boolean pillarable(LivingEntity e) {
         if(!(e instanceof IronGolem||e instanceof Enemy))return false;
         if(e instanceof RangedAttackMob||e instanceof CrossbowAttackMob||e instanceof SpellcasterIllager||e instanceof FlyingMob||e instanceof Creeper)return false;
-        if(e instanceof Blaze||e instanceof Shulker||e instanceof Vex||e instanceof Breeze||e instanceof Warden||e instanceof Guardian||e instanceof Spider||e instanceof EnderMan||e instanceof EnderDragon)return false;
+        if(e instanceof Blaze||e instanceof Shulker||e instanceof Vex||Version.breeze(e)||e instanceof Warden||e instanceof Guardian||e instanceof Spider||e instanceof EnderMan||e instanceof EnderDragon)return false;
         return !e.isHolding((Predicate<ItemStack>)s->s.getItem() instanceof ProjectileWeaponItem||s.getItem() instanceof TridentItem);
     }
     private List<LivingEntity> candidates(){return candidates(pillarMode);}
@@ -117,7 +116,7 @@ final class HuntTask implements BodyTask {
         if(player.containerMenu!=player.inventoryMenu)throw error("BUSY","Close the current container first");
         if(candidates().isEmpty()&&pillarMode&&!candidates(false).isEmpty()){JsonObject s=survey();s.addProperty("code","UNSUPPORTED");operation.finish("failed","UNSUPPORTED: the pillar stand only works on ground melee mobs; "+BuiltInRegistries.ENTITY_TYPE.getKey(type)+" shoots, climbs, flies or teleports",s);return;}
         if(candidates().isEmpty()){JsonObject s=survey();s.addProperty("code","NO_TARGET");operation.finish("failed","NO_TARGET: no grown, unprotected "+BuiltInRegistries.ENTITY_TYPE.getKey(type)+" within "+radius+" blocks",s);return;}
-        if(pillarMode){String why=standRefusal(candidates().getFirst());if(why!=null){JsonObject s=survey();s.addProperty("code",why.substring(0,why.indexOf(':')));operation.finish("failed",why,s);return;}}
+        if(pillarMode){String why=standRefusal(candidates().get(0));if(why!=null){JsonObject s=survey();s.addProperty("code",why.substring(0,why.indexOf(':')));operation.finish("failed",why,s);return;}}
         armWeapon();
     }
     /** Before walking to a target: code and message when the stand cannot be built (too tall to stand over, or not enough blocks); null when it can. */
@@ -175,14 +174,14 @@ final class HuntTask implements BodyTask {
             List<LivingEntity> left=candidates();
             if(left.isEmpty()){end(killed.isEmpty()?"NO_TARGET":null);return;}
             if(pillarMode) {
-                String why=standRefusal(left.getFirst());
+                String why=standRefusal(left.get(0));
                 if(why!=null){note=why.substring(why.indexOf(':')+2);end(why.substring(0,why.indexOf(':')));return;}
             }
-            target=left.getFirst();walkStarted=now();
+            target=left.get(0);walkStarted=now();
         }
         LivingEntity chased=target;
         if(pillarMode){standTick(chased);return;}
-        if(player.canInteractWithEntity(chased,0)&&player.hasLineOfSight(chased)) {
+        if(Version.canReachEntity(player,chased)&&player.hasLineOfSight(chased)) {
             stopWalking();player.stopInput();
             if(player.getAttackStrengthScale(0.5f)<1f)return;
             strike(chased);return;
@@ -206,7 +205,7 @@ final class HuntTask implements BodyTask {
      */
     private void standTick(LivingEntity chased) {
         if(phase==Phase.UP) {
-            if(player.canInteractWithEntity(chased,0)&&player.hasLineOfSight(chased)) {
+            if(Version.canReachEntity(player,chased)&&player.hasLineOfSight(chased)) {
                 player.stopInput();
                 if(player.getAttackStrengthScale(0.5f)<1f)return;
                 strike(chased);return;

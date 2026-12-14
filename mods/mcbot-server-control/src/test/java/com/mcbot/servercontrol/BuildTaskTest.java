@@ -13,7 +13,7 @@ final class BuildTaskTest {
         for(Direction face:Direction.values()) {
             var points=BuildTask.facePoints(block,face);
             check(points.size()==9,face+": nine spots");
-            check(points.getFirst().equals(new AABB(0,64,0,1,65,1).getCenter().add(face.getStepX()*0.5,face.getStepY()*0.5,face.getStepZ()*0.5)),face+": the centre of the face first");
+            check(points.get(0).equals(new AABB(0,64,0,1,65,1).getCenter().add(face.getStepX()*0.5,face.getStepY()*0.5,face.getStepZ()*0.5)),face+": the centre of the face first");
             for(Vec3 p:points) {
                 double along=face.getAxis().choose(p.x,p.y,p.z),edge=face.getAxisDirection()==Direction.AxisDirection.POSITIVE?block.max(face.getAxis()):block.min(face.getAxis());
                 check(Math.abs(along-edge)<1e-9,face+": every spot lies on the face");

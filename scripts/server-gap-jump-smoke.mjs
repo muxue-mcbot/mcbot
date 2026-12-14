@@ -20,9 +20,9 @@ assert(process.env.MC_SERVER_DIR && path.isAbsolute(process.env.MC_SERVER_DIR), 
 const serverDir = path.resolve(process.env.MC_SERVER_DIR);
 assert(!serverDir.toLowerCase().startsWith(path.resolve('G:/mc/mcbot').toLowerCase()), '拒绝旧私库服务器');
 const readJson = async file => JSON.parse((await fs.readFile(file, 'utf8')).replace(/^\uFEFF/, ''));
-const { rcon, readServerProps } = await import('./rcon.mjs');
-const props = readServerProps(serverDir);
-assert.equal(props['server-port'], '25568');
+const { rcon } = await import('./rcon.mjs');
+const { isolatedServer } = await import('./isolated-server.mjs');
+const { props, version, gamePort } = isolatedServer(serverDir);
 const connection = await readJson(path.join(serverDir, 'config/mcbot-server-control/connection.json'));
 const { Client } = await import('../client-runtime/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js');
 const { StdioClientTransport } = await import('../client-runtime/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js');
@@ -82,7 +82,7 @@ async function moveTo(target) {
   return op;
 }
 
-const peer = mineflayer.createBot({ host: '127.0.0.1', port: 25568, username: 'GapPeer', auth: 'offline', version: '1.21.1', hideErrors: true });
+const peer = mineflayer.createBot({ host: '127.0.0.1', port: gamePort, username: 'GapPeer', auth: 'offline', version, hideErrors: true });
 peer.on('kicked', reason => { report.peerKicked = String(reason); });
 try {
   await new Promise((resolve, reject) => { peer.once('spawn', resolve); peer.once('error', reject); setTimeout(() => reject(new Error('测试玩家进不了服')), 30000); });

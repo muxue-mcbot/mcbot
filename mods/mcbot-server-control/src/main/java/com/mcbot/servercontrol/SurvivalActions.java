@@ -3,20 +3,17 @@ package com.mcbot.servercontrol;
 import com.google.gson.*;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.core.*;
-import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.RegistryOps;
 import net.minecraft.nbt.*;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
-import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
-import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
-import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
-import net.neoforged.neoforge.event.entity.player.SweepAttackEvent;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.*;
 import net.minecraft.world.item.*;
 import net.minecraft.world.level.ClipContext;
@@ -109,9 +106,9 @@ final class SurvivalActions {
     }
     JsonObject components(ItemStack stack) {
         if(stack.isEmpty()) return new JsonObject();
-        for(var component:stack.getComponents()) if(component.type().isTransient())
-            throw error("UNSUPPORTED","Transient item component has no complete persistent codec: "+BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(component.type()));
-        Tag encoded=DataComponentMap.CODEC.encodeStart(RegistryOps.create(NbtOps.INSTANCE,player.registryAccess()),stack.getComponents()).result()
+        String unsaved=VersionItems.transientData(stack);
+        if(unsaved!=null)throw error("UNSUPPORTED","Transient item component has no complete persistent codec: "+unsaved);
+        Tag encoded=VersionItems.encodeData(stack,player.level().registryAccess())
             .orElseThrow(()->error("UNSUPPORTED","Item components cannot be serialized; refusing an incomplete item guard"));
         if(!(encoded instanceof CompoundTag values)) throw error("UNSUPPORTED","Item components have no complete compound representation");
         JsonObject result=new JsonObject();
@@ -163,7 +160,7 @@ final class SurvivalActions {
         Vec3 destination=aimPoint(shape.isEmpty()?new AABB(position):shape.bounds().move(position),requestedFace);
         BlockHitResult hit=player.serverLevel().clip(new ClipContext(player.getEyePosition(),destination,ClipContext.Block.OUTLINE,ClipContext.Fluid.NONE,player));
         if(hit.getType()!=HitResult.Type.BLOCK||!hit.getBlockPos().equals(position)||(requestedFace!=null&&hit.getDirection()!=requestedFace)) throw error("NO_LINE_OF_SIGHT","Block face is obstructed");
-        if(player.getEyePosition().distanceTo(hit.getLocation())>player.blockInteractionRange()) throw error("OUT_OF_REACH","Target exceeds ordinary block reach");
+        if(player.getEyePosition().distanceTo(hit.getLocation())>Version.blockReach(player)) throw error("OUT_OF_REACH","Target exceeds ordinary block reach");
         if(!player.serverLevel().getWorldBorder().isWithinBounds(position)) throw error("FORBIDDEN","Target outside world border");
         return hit;
     }
@@ -258,7 +255,7 @@ final class SurvivalActions {
         if(args.has("targetToken")) {
             var resource=resources.require(player,string(args,"targetToken"));
             if(!resource.position().equals(position))throw error("STALE_TARGET","Resource reference position does not match digging target");
-            if(!player.hasCorrectToolForDrops(state,player.serverLevel(),position))throw error("MISSING_TOOL","Native position-sensitive harvest check refused resource drops for the selected hand");
+            if(!Version.correctToolForDrops(player,state,player.serverLevel(),position))throw error("MISSING_TOOL","Native position-sensitive harvest check refused resource drops for the selected hand");
             requireOrdinaryOreTool(state,position);
         }
         if(state.isAir()||state.getDestroySpeed(player.serverLevel(),position)<0) throw error("NOT_DIGGABLE","Block cannot be dug");
@@ -283,7 +280,7 @@ final class SurvivalActions {
     /** Why this block may be somebody's building, or null (BuildingGuard); the home comes in the request. */
     private BuildingGuard.Reason buildingReason(JsonObject args,BlockPos position) {
         var level=player.serverLevel();String dimension=level.dimension().location().toString();
-        return BuildingGuard.around(new BuildingGuard.Live(level),player.blockInteractionRange(),BuildingGuard.home(args,dimension),ownIn(dimension),position,position).reason(position);
+        return BuildingGuard.around(new BuildingGuard.Live(level),Version.blockReach(player),BuildingGuard.home(args,dimension),ownIn(dimension),position,position).reason(position);
     }
     /** The blocks this body placed itself, as a test for one dimension. */
     java.util.function.Predicate<BlockPos> ownIn(String dimension){return p->own.has(dimension,p);}
@@ -306,7 +303,7 @@ final class SurvivalActions {
             if(!player.serverLevel().hasChunkAt(digPosition)||!player.serverLevel().getBlockState(digPosition).equals(digState)) throw error("STALE_BLOCK","Block changed during mining");
             if(player.getInventory().selected!=digSlot||!sameHand(digHand,hand())) throw error("STALE_ITEM","Main hand changed during mining");
             if(operation.args.has("targetToken")) {
-                if(!player.hasCorrectToolForDrops(digState,player.serverLevel(),digPosition))throw error("MISSING_TOOL","Native resource harvest eligibility changed during mining");
+                if(!Version.correctToolForDrops(player,digState,player.serverLevel(),digPosition))throw error("MISSING_TOOL","Native resource harvest eligibility changed during mining");
                 requireOrdinaryOreTool(digState,digPosition);
             }
             hit(digPosition,null);
@@ -336,7 +333,7 @@ final class SurvivalActions {
     }
     private void requireOrdinaryOreTool(BlockState state,BlockPos position) {
         if(!ResourceCatalog.ore(state))return;
-        var view=ToolAssessment.snapshot(player.getInventory().selected,player.getMainHandItem(),player.registryAccess());
+        var view=ToolAssessment.snapshot(player.getInventory().selected,player.getMainHandItem(),player.level().registryAccess());
         ResourceCatalog.requireOrdinaryOreTool(true,ToolAssessment.candidate(view,state,state.getDestroySpeed(player.serverLevel(),position)));
     }
     private void completeDig() {
@@ -413,7 +410,7 @@ final class SurvivalActions {
         }
         JsonObject result=obj("interaction",interaction.id(),"consumedCount",verdict.consumed(),"gained",verdict.gained(),"selectedSlot",player.getInventory().selected);
         if(position!=null) result.add("block",blockSnapshot(position));
-        if(!after.getAsJsonObject("summary").isEmpty()) result.add("summary",after.getAsJsonObject("summary"));
+        if(after.getAsJsonObject("summary").size()!=0) result.add("summary",after.getAsJsonObject("summary"));
         if(verdict.code()!=null) result.addProperty("code",verdict.code());
         // A failed receipt proved nothing changed, so it carries no inventory (which the model view reads as "changed").
         if(verdict.status().equals("unknown")) { result.add("unexpected",verdict.unexpected());result.add("inventory",inventory());result.add("before",before);result.add("after",after); }
@@ -490,7 +487,7 @@ final class SurvivalActions {
         if(pour) {
             if(level.dimensionType().ultraWarm()) throw error("UNSUPPORTED","Water boils away in this dimension");
             if(fluid.isSource()) throw error("TARGET_OCCUPIED","There is already a fluid source there");
-            if(state.getBlock() instanceof LiquidBlockContainer box&&box.canPlaceLiquid(player,level,target,state,net.minecraft.world.level.material.Fluids.WATER)) {
+            if(state.getBlock() instanceof LiquidBlockContainer box&&Version.canPlaceLiquid(box,player,level,target,state,net.minecraft.world.level.material.Fluids.WATER)) {
                 var shape=state.getShape(level,target);
                 for(Vec3 point:facePoints(shape.isEmpty()?new AABB(target):shape.bounds().move(target),Direction.UP)) aims.add(new Aim(point,target,null));
             } else if(state.isAir()||state.canBeReplaced(net.minecraft.world.level.material.Fluids.WATER)) {
@@ -522,7 +519,7 @@ final class SurvivalActions {
         for(Aim aim:aims) {
             look(aim.point());
             Vec3 eye=player.getEyePosition();
-            BlockHitResult ray=level.clip(new ClipContext(eye,eye.add(player.getViewVector(1.0F).scale(player.blockInteractionRange())),ClipContext.Block.OUTLINE,fluidMode,player));
+            BlockHitResult ray=level.clip(new ClipContext(eye,eye.add(player.getViewVector(1.0F).scale(Version.blockReach(player))),ClipContext.Block.OUTLINE,fluidMode,player));
             if(ray.getType()==HitResult.Type.BLOCK&&ray.getBlockPos().equals(aim.hits())&&(aim.face()==null||ray.getDirection()==aim.face())) { chosen=aim;break; }
         }
         if(chosen==null) { player.setYRot(yaw);player.setYHeadRot(yaw);player.setXRot(pitch);throw error("NO_LINE_OF_SIGHT","No view of that spot within reach; stand closer, with a clear line to it"); }
@@ -538,7 +535,7 @@ final class SurvivalActions {
         int waterBefore=NativeWorkstation.total(inventory,Items.WATER_BUCKET),emptyBefore=NativeWorkstation.total(inventory,Items.BUCKET),filledBefore=filled==null?0:NativeWorkstation.total(inventory,filled);
         JsonObject blockBefore=blockSnapshot(target);
         nativeEffects.sent();select(slot);guard(operation);
-        nativeEffects.sent();player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND,++sequence,player.getYRot(),player.getXRot()));
+        nativeEffects.sent();player.connection.handleUseItem(Version.useItemPacket(InteractionHand.MAIN_HAND,++sequence,player.getYRot(),player.getXRot()));
         JsonObject result=obj("action",mode,"block",blockSnapshot(target),"buckets",obj("water_bucket",NativeWorkstation.total(inventory,Items.WATER_BUCKET),"bucket",NativeWorkstation.total(inventory,Items.BUCKET)));
         if(filled==Items.LAVA_BUCKET) result.getAsJsonObject("buckets").addProperty("lava_bucket",NativeWorkstation.total(inventory,Items.LAVA_BUCKET));
         int emptyNow=NativeWorkstation.total(inventory,Items.BUCKET);
@@ -560,7 +557,7 @@ final class SurvivalActions {
         if(!player.inventoryMenu.getCarried().isEmpty()) throw error("BUSY","Item use requires an empty own inventory cursor");
         JsonObject before=interactionSnapshot(null,interaction,false);
         nativeEffects.sent();select(slot);guard(operation);
-        nativeEffects.sent();player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND,++sequence,player.getYRot(),player.getXRot()));
+        nativeEffects.sent();player.connection.handleUseItem(Version.useItemPacket(InteractionHand.MAIN_HAND,++sequence,player.getYRot(),player.getXRot()));
         // Held-use items (bows, shields, food) are outside this contract; never leave one in progress.
         boolean heldUse=player.isUsingItem();
         if(heldUse) stopNativeFoodUse();
@@ -687,7 +684,7 @@ final class SurvivalActions {
         int from=NativeWorkstation.menuSlot(menu,player.getInventory(),slot),worn=NativeWorkstation.menuSlot(menu,player.getInventory(),offhand?net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND:36+part.getIndex());
         if(from<0||worn<0)throw error("UNSUPPORTED","Own inventory menu has no matching slots");
         Slot armour=menu.getSlot(worn);ItemStack old=armour.getItem().copy();
-        if(offhandAsked&&!old.isEmpty()&&ItemStack.isSameItemSameComponents(old,stack))throw error("ALREADY_HELD","The same item is already in the off hand");
+        if(offhandAsked&&!old.isEmpty()&&Version.sameItem(old,stack))throw error("ALREADY_HELD","The same item is already in the off hand");
         if(!armour.mayPlace(stack)||(!old.isEmpty()&&!armour.mayPickup(player)))throw error("FORBIDDEN","The worn piece cannot be taken off (curse of binding) or the item does not fit");
         JsonObject wanted=stackValue(stack),previous=old.isEmpty()?null:stackValue(old);guard(operation);
         nativeEffects.sent();
@@ -734,7 +731,7 @@ final class SurvivalActions {
         },nativeEffects,SurvivalActions::now,eatDeadline,slot,before,returned);
         eating=use;lastEatTick=Integer.MIN_VALUE;guard(operation);nativeEffects.sent();select(slot);
         if(player.getInventory().selected!=slot||!before.equals(stackValue(player.getMainHandItem())))throw error("STALE_ITEM","Native selected hand differs from guarded food");
-        player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND,++sequence,player.getYRot(),player.getXRot()));
+        player.connection.handleUseItem(Version.useItemPacket(InteractionHand.MAIN_HAND,++sequence,player.getYRot(),player.getXRot()));
         use.tick();if(!use.alive())eating=null;
     }
     void receiveFoodFinish(boolean mainHand,ItemStack original,ItemStack result) {
@@ -768,10 +765,10 @@ final class SurvivalActions {
                 if(target.isRemoved()||player.serverLevel().getEntity(target.getUUID())!=target)return "target_left";
                 ThreatSense.requireEligible(player,target);
                 if(ThreatSense.retreatRequired(player,target,minHealth)||player.isInLava())throw error("RETREAT_REQUIRED","Low health or preparing explosion requires a separately bounded safe retreat");
-                if(player.distanceToSqr(target)>distance*distance||!player.canInteractWithEntity(target,0))return "target_left";
+                if(player.distanceToSqr(target)>distance*distance||!Version.canReachEntity(player,target))return "target_left";
                 if(!player.hasLineOfSight(target))return "lost_line_of_sight";
-                // Someone standing next to the target is no reason to hold back: guardNativeSweep cancels the sweep and
-                // guardNativeIncomingDamage cancels damage to anything but the target, so only the target is hit.
+                // Someone standing next to the target is no reason to hold back: refusesNativeSweep cancels the sweep and
+                // refusesNativeIncomingDamage cancels damage to anything but the target, so only the target is hit.
                 return null;
             }
             public boolean cooledDown(){return player.getAttackStrengthScale(0.5f)>=1f;}
@@ -796,10 +793,11 @@ final class SurvivalActions {
         // Initial eligibility failures precede any native attack. Every subsequent tick repeats these checks.
         defense=use;lastDefenseTick=player.getServer().getTickCount();use.tick();if(!use.alive())defense=null;
     }
-    void receiveDamage(LivingDamageEvent.Post event) {
+    /** Damage that went through (after armour and every mod): the receipt of a native attack in progress. */
+    void receiveDamage(DamageSource source,LivingEntity target,float damage) {
         NativeAttackScope use=NATIVE_ATTACKS.get(player);
-        if(use!=null&&event.getSource().getDirectEntity()==player&&event.getSource().getEntity()==player&&event.getSource().is(DamageTypes.PLAYER_ATTACK))
-            use.receipt(event.getEntity().getUUID().toString(),event.getNewDamage());
+        if(use!=null&&source.getDirectEntity()==player&&source.getEntity()==player&&source.is(DamageTypes.PLAYER_ATTACK))
+            use.receipt(target.getUUID().toString(),damage);
     }
     static boolean nativeWriteInProgress(ServerPlayer player) {return player!=null&&NATIVE_ATTACKS.containsKey(player);}
     /** One guard attack inside its own scope, so the same attack, damage and sweep guards apply to it as to defense. */
@@ -808,21 +806,23 @@ final class SurvivalActions {
         NATIVE_ATTACKS.put(player,scope);
         try {attack.run();} finally {NATIVE_ATTACKS.remove(player,scope);}
     }
-    static void guardNativeAttack(AttackEntityEvent event) {
-        NativeAttackScope scope=NATIVE_ATTACKS.get(event.getEntity());
-        if(scope!=null&&!scope.allowNativeTarget(event.getTarget().getUUID().toString()))event.setCanceled(true);
+    // The guards below run from the loader's event bridge (lowest priority, also on cancelled events); true cancels the event.
+    /** A player's attack on an entity: refused inside a native attack scope unless it is the authorized target. */
+    static boolean refusesNativeAttack(Player attacker,Entity target) {
+        NativeAttackScope scope=NATIVE_ATTACKS.get(attacker);
+        return scope!=null&&!scope.allowNativeTarget(target.getUUID().toString());
     }
-    static void guardNativeIncomingDamage(LivingIncomingDamageEvent event) {
-        NativeAttackScope scope=NATIVE_ATTACKS.get(event.getSource().getDirectEntity());
-        if(scope==null)return;
-        boolean authorized=event.getSource().getEntity()==event.getSource().getDirectEntity()&&event.getSource().is(DamageTypes.PLAYER_ATTACK);
+    /** Damage about to be dealt: inside a native attack scope only the player's own attack on the authorized target goes through. */
+    static boolean refusesNativeIncomingDamage(DamageSource source,LivingEntity target) {
+        NativeAttackScope scope=NATIVE_ATTACKS.get(source.getDirectEntity());
+        if(scope==null)return false;
+        boolean authorized=source.getEntity()==source.getDirectEntity()&&source.is(DamageTypes.PLAYER_ATTACK);
         if(!authorized)scope.refuseNative(error("DEFENSE_EFFECT_UNKNOWN","Unexpected native damage source inside defense"));
-        if(!authorized||!scope.allowNativeTarget(event.getEntity().getUUID().toString()))event.setCanceled(true);
+        return !authorized||!scope.allowNativeTarget(target.getUUID().toString());
     }
-    static void guardNativeSweep(SweepAttackEvent event) {
-        if(!NATIVE_ATTACKS.containsKey(event.getEntity()))return;
-        // Native single-target defense never authorizes an area attack, including Mod-forced axe sweeps.
-        event.setSweeping(false);event.setCanceled(true);
+    /** A sweep: native single-target defense never authorizes an area attack, including Mod-forced axe sweeps. */
+    static boolean refusesNativeSweep(Player attacker) {
+        return NATIVE_ATTACKS.containsKey(attacker);
     }
     private void stopNativeFoodUse() {
         try { if(player.isUsingItem())action(ServerboundPlayerActionPacket.Action.RELEASE_USE_ITEM,BlockPos.ZERO,Direction.DOWN); }

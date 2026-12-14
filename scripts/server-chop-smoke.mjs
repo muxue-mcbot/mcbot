@@ -19,9 +19,9 @@ assert(process.env.MC_SERVER_DIR && path.isAbsolute(process.env.MC_SERVER_DIR), 
 const serverDir = path.resolve(process.env.MC_SERVER_DIR);
 assert(!serverDir.toLowerCase().startsWith(path.resolve('G:/mc/mcbot').toLowerCase()), '拒绝旧私库服务器');
 const readJson = async file => JSON.parse((await fs.readFile(file, 'utf8')).replace(/^\uFEFF/, ''));
-const { rcon, readServerProps } = await import('./rcon.mjs');
-const props = readServerProps(serverDir);
-assert.equal(props['server-port'], '25568');
+const { rcon } = await import('./rcon.mjs');
+const { isolatedServer } = await import('./isolated-server.mjs');
+const { props } = isolatedServer(serverDir);
 const connection = await readJson(path.join(serverDir, 'config/mcbot-server-control/connection.json'));
 const { Client } = await import('../client-runtime/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js');
 const { StdioClientTransport } = await import('../client-runtime/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js');
@@ -31,7 +31,7 @@ const runtime = path.join(dir, 'runtime'); await fs.mkdir(runtime, { recursive: 
 const secrets = [connection.token, props['rcon.password']].filter(Boolean);
 const redact = text => { let value = String(text); for (const secret of secrets) value = value.replaceAll(secret, '[redacted]'); return value; };
 const report = { started: new Date().toISOString(), serverDir, checks: [], samples: [],
-  limitations: ['没有使用真实模型；人工树干没有树叶，自然树另看试玩。'] };
+  limitations: ['没有使用真实模型；人工树干顶上只有一块树叶，自然树另看试玩。'] };
 const save = () => fs.writeFile(path.join(dir, 'report.json'), redact(JSON.stringify(report, null, 2)) + '\n');
 function check(name, passed, detail) { report.checks.push({ name, passed: !!passed, ...(detail === undefined ? {} : { detail }) }); assert(passed, name + (detail ? ' ' + redact(JSON.stringify(detail)).slice(0, 2000) : '')); console.log('PASS ' + name); }
 const command = async text => (await rcon([text], { serverDir, timeoutMs: 5000 }))[0];
@@ -62,6 +62,8 @@ try {
   await command(`fill ${X0 - M} ${Y - 2} ${Z0 - M} ${X1 + M} ${Y + 8} ${Z1 + M} air`);
   await fixture(`fill ${X0} ${Y} ${Z0} ${X1} ${Y} ${Z1} stone`);
   for (const p of [...trunk, ...stump]) await fixture(`setblock ${p.join(' ')} minecraft:oak_log`);
+  // Logs count as a tree only with a crown (10-12, TreeScan): one leaf on top of each, never decaying.
+  for (const [x, y, z] of [trunk.at(-1), stump.at(-1)]) await fixture(`setblock ${x} ${y + 1} ${z} minecraft:oak_leaves[persistent=true]`);
   await command('kill @e[type=item,x=3302,y=200,z=3302,distance=..20]');
   client = new Client({ name: 'server-chop-smoke', version: '0.1.0' });
   await client.connect(new StdioClientTransport({ command: process.execPath, cwd: root, stderr: 'pipe',

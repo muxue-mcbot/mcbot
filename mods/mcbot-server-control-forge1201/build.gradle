@@ -1,0 +1,68 @@
+// MC 1.20.1 / Forge 47.3.33 build of the core (docs/forge_1201_port.md): the shared sources of ../mcbot-server-control
+// plus its forge-1.20.1 version layer, compiled with Java 17. The jar for a server is the reobfuscated one (reobfJar,
+// build/libs), with the mixin refmap and MixinConfigs in its manifest (Forge 47 reads mixin configs from there).
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev.legacyforge' version '2.0.147'
+}
+def core = file('../mcbot-server-control')
+// One version for both builds: set-version.mjs edits only the core's gradle.properties.
+def coreProps = new Properties()
+new File(core, 'gradle.properties').withInputStream { coreProps.load(it) }
+version = coreProps.mod_version
+group = 'com.mcbot.servercontrol'
+base { archivesName = 'mcbot-server-control-forge1201' }
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+repositories {
+    mavenCentral()
+    maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
+}
+legacyForge {
+    version = project.forge_version
+    mods { mcbot_server_control { sourceSet(sourceSets.main) } }
+}
+def mixinConfigs = ['mcbot-server-control.mixins.json', 'mcbot-server-control.version.mixins.json']
+mixin {
+    add sourceSets.main, 'mcbot-server-control.refmap.json'
+    mixinConfigs.each { config it }
+}
+dependencies { annotationProcessor 'org.spongepowered:mixin:0.8.5:processor' }
+sourceSets.main.java.srcDirs = [new File(core, 'src/main/java'), new File(core, 'src/forge-1.20.1/java')]
+sourceSets.main.resources.srcDirs = [new File(core, 'src/main/resources'), new File(core, 'src/forge-1.20.1/resources')]
+var generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
+    inputs.property 'mod_version', version
+    expand mod_version: version
+    from new File(core, 'src/forge-1.20.1/templates')
+    into 'build/generated/sources/modMetadata'
+}
+sourceSets.main.resources.srcDir generateModMetadata
+legacyForge.ideSyncTask generateModMetadata
+// The shared mixin config carries no refmap (NeoForge runs with Mojang names); Forge's SRG names need it.
+tasks.named('processResources', ProcessResources) {
+    filesMatching('mcbot-server-control.mixins.json') {
+        filter { line -> line.contains('"package"') ? line.replace('"package"', '"refmap": "mcbot-server-control.refmap.json",\n  "package"') : line }
+    }
+}
+tasks.named('jar', Jar) { manifest.attributes('MixinConfigs': mixinConfigs.join(',')) }
+// The core's offline tests, run against 1.20.1 as the NeoForge build runs them against 1.21.1.
+dependencies { testImplementation 'com.google.code.gson:gson:2.10.1' }
+sourceSets.test.java.srcDirs = [new File(core, 'src/test/java')]
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+sourceSets.test.runtimeClasspath += sourceSets.main.runtimeClasspath
+tasks.register('controlTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.mcbot.servercontrol.ControlSessionTest'
+    jvmArgs '-ea'
+    // Some tests read the core's sources by relative path (src/main/java/...).
+    workingDir = core
+}
+tasks.named('check') { dependsOn 'controlTest' }
+tasks.named('test') { enabled = false }
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xmaxerrs', '100000', '-Xmaxwarns', '0']
+    // English messages, so runtime/forge1201/javac-groups.mjs can sort the errors.
+    options.fork = true
+    options.forkOptions.jvmArgs += ['-Duser.language=en', '-Duser.country=US']
+}

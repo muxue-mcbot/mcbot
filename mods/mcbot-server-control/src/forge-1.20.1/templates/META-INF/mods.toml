@@ -1,0 +1,22 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="Apache-2.0"
+[[mods]]
+modId="mcbot_server_control"
+version="${mod_version}"
+displayName="MCBOT Server Control"
+authors="muxue"
+description='''Authenticated local control of one server-owned survival player.'''
+displayTest="IGNORE_ALL_VERSION"
+[[dependencies.mcbot_server_control]]
+modId="forge"
+mandatory=true
+versionRange="[47.3.33,)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.mcbot_server_control]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1]"
+ordering="NONE"
+side="BOTH"

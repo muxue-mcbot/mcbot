@@ -30,6 +30,8 @@ function sandbox() {
   for (const project of [compat.core.project, ...compat.adapters.filter((a) => a.project).map((a) => a.project)]) {
     for (const f of ['gradle.properties', 'build.gradle', 'src/main']) fs.cpSync(path.join(ROOT, project, f), path.join(dir, project, f), { recursive: true });
   }
+  // The core's game and loader pins live in its 1.21.1 version folder.
+  fs.cpSync(path.join(ROOT, compat.core.project, 'src/neoforge-1.21.1'), path.join(dir, compat.core.project, 'src/neoforge-1.21.1'), { recursive: true });
   const node = (args) => spawnSync(process.execPath, args, { cwd: dir, encoding: 'utf8' });
   const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
   return { dir, node, read, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };

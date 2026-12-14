@@ -40,7 +40,7 @@ final class ApproachSafetyTest {
             public boolean edge(FlatRoute.Cell from,FlatRoute.Cell to) {return !wall.contains(to)&&Math.abs(to.x())<=6&&Math.abs(to.z())<=4;}
             public boolean goal(FlatRoute.Cell cell) {return cell.equals(destination);}
         });
-        check(route.getFirst().equals(origin)&&route.getLast().equals(destination),"flat obstacle route reaches selected interaction stand");
+        check(route.get(0).equals(origin)&&route.get(route.size()-1).equals(destination),"flat obstacle route reaches selected interaction stand");
         check(route.size()==9&&route.stream().noneMatch(wall::contains),"bounded shortest route goes around wall without crossing its collision cells");
         for(int i=1;i<route.size();i++) check(Math.abs(route.get(i).x()-route.get(i-1).x())+Math.abs(route.get(i).z()-route.get(i-1).z())==1,"route uses level cardinal neighbours only");
         errorCode("NO_PATH",()->FlatRoute.plan(origin,new FlatRoute.View() {
@@ -76,7 +76,7 @@ final class ApproachSafetyTest {
             public boolean edge(FlatRoute.Cell from,FlatRoute.Cell to){return true;}
             public boolean goal(FlatRoute.Cell cell){return FlatApproach.arrivalStand(new Vec3(cell.x()+0.5,1,cell.z()+0.5),blockReach);}
         });
-        check(blockRoute.getLast().equals(new FlatRoute.Cell(5,0)),"resource/container route ends at a stand with native interaction margin");
+        check(blockRoute.get(blockRoute.size()-1).equals(new FlatRoute.Cell(5,0)),"resource/container route ends at a stand with native interaction margin");
         Vec3 safeStand=new Vec3(5.5,1,0.5);
         for(double x:new double[]{-0.149,0,0.149})for(double z:new double[]{-0.149,0,0.149})check(blockReach.test(safeStand.add(x,0,z)),"every resource/container waypoint tolerance corner keeps original native block reach");
         Predicate<Vec3> cornerOccluded=feet->blockReach.test(feet)&&feet.z<=0.6;
@@ -89,7 +89,7 @@ final class ApproachSafetyTest {
             public boolean edge(FlatRoute.Cell from,FlatRoute.Cell to){return new Vec3(to.x()+0.5,1,to.z()+0.5).distanceTo(recipient)>=0.65;}
             public boolean goal(FlatRoute.Cell cell){return FlatApproach.arrivalStand(new Vec3(cell.x()+0.5,1,cell.z()+0.5),playerReach);}
         });
-        Vec3 playerStand=new Vec3(playerRoute.getLast().x()+0.5,1,playerRoute.getLast().z()+0.5);
+        Vec3 playerStand=new Vec3(playerRoute.get(playerRoute.size()-1).x()+0.5,1,playerRoute.get(playerRoute.size()-1).z()+0.5);
         check(FlatApproach.arrivalStand(playerStand,playerReach)&&playerStand.distanceTo(recipient)>=0.65,"player route chooses an interior requested-distance stand around real player collision");
         for(double x:new double[]{-0.149,0,0.149})for(double z:new double[]{-0.149,0,0.149})check(playerReach.test(playerStand.add(x,0,z)),"player endpoint tolerance never relaxes the originally requested distance");
         check(!FlatApproach.arrivalStand(safeStand,feet->false),"arrival margin never overrides denied reach or line of sight");

@@ -5,8 +5,6 @@ import com.google.gson.JsonObject;
 import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.component.DataComponentType;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
@@ -29,8 +27,6 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.*;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.level.pathfinder.PathType;
-import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -505,7 +501,7 @@ final class GuardCombat {
         if(entity instanceof Player||entity instanceof ArmorStand||entity instanceof Npc||entity instanceof Allay)return true;
         if(entity instanceof AbstractGolem&&!(entity instanceof Enemy))return true;
         if(entity instanceof OwnableEntity owned&&owned.getOwnerUUID()!=null)return true;
-        if(entity instanceof Leashable leashed&&leashed.isLeashed())return true;
+        if(Version.leashed(entity))return true;
         return entity.hasCustomName();
     }
     /** A golem the village spawned: not built by a player, not named, not leashed. The only golem a hunt may be asked to kill. */
@@ -520,23 +516,17 @@ final class GuardCombat {
     static boolean huntLicensed(boolean wildGolem,UUID victim,UUID swinging){return wildGolem&&victim.equals(swinging);}
     /** protectedEntity for damage from the body (the friendly-fire cancel): the same, except the wild golem a hunt is swinging at. */
     static boolean protectedFromBody(Entity entity){return protectedEntity(entity)&&!huntLicensed(wildGolem(entity),entity.getUUID(),huntSwing);}
-    /** Loaded on first item check only: the component registry needs a bootstrapped game. */
+    /** The only item data a verified weapon or shield may carry. */
     private static final class Known {
-        static final Set<DataComponentType<?>> WEAPON=Set.of(DataComponents.DAMAGE,DataComponents.CUSTOM_NAME,DataComponents.LORE,DataComponents.REPAIR_COST,DataComponents.ENCHANTMENTS);
-        static final Set<DataComponentType<?>> SHIELD=Set.of(DataComponents.DAMAGE,DataComponents.CUSTOM_NAME,DataComponents.LORE,DataComponents.REPAIR_COST,DataComponents.ENCHANTMENTS,DataComponents.BANNER_PATTERNS,DataComponents.BASE_COLOR);
-    }
-    /** A creeper's private explosion radius and fuse length, read once; the vanilla values (3 and 30) when a version hides them. */
-    private static final class CreeperFacts {
-        static final java.lang.reflect.Field RADIUS=field("explosionRadius"),MAX_SWELL=field("maxSwell");
-        static java.lang.reflect.Field field(String name){try{java.lang.reflect.Field f=Creeper.class.getDeclaredField(name);f.setAccessible(true);return f;}catch(ReflectiveOperationException|RuntimeException missing){return null;}}
-        static int read(java.lang.reflect.Field field,Creeper creeper,int vanilla){try{return field==null?vanilla:Math.max(1,field.getInt(creeper));}catch(ReflectiveOperationException|RuntimeException hidden){return vanilla;}}
+        static final Set<ItemData.Kind> WEAPON=EnumSet.of(ItemData.Kind.DAMAGE,ItemData.Kind.CUSTOM_NAME,ItemData.Kind.LORE,ItemData.Kind.REPAIR_COST,ItemData.Kind.ENCHANTMENTS);
+        static final Set<ItemData.Kind> SHIELD=EnumSet.of(ItemData.Kind.DAMAGE,ItemData.Kind.CUSTOM_NAME,ItemData.Kind.LORE,ItemData.Kind.REPAIR_COST,ItemData.Kind.ENCHANTMENTS,ItemData.Kind.BANNER_PATTERNS,ItemData.Kind.BASE_COLOR);
     }
     private static final List<String> TIERS=List.of("netherite","diamond","iron","stone","golden","wooden");
     /** Vanilla item and class, only known data components, only vanilla enchantments, some durability left. */
-    private static boolean verified(ItemStack stack,Class<?> kind,Set<DataComponentType<?>> allowed) {
+    private static boolean verified(ItemStack stack,Class<?> kind,Set<ItemData.Kind> allowed) {
         if(stack.isEmpty()||!kind.isInstance(stack.getItem())||!BuiltInRegistries.ITEM.getKey(stack.getItem()).getNamespace().equals("minecraft")||!stack.getItem().getClass().getName().startsWith("net.minecraft."))return false;
-        for(var entry:stack.getComponentsPatch().entrySet())if(!allowed.contains(entry.getKey()))return false;
-        for(var enchantment:stack.getEnchantments().keySet())if(!enchantment.unwrapKey().map(key->key.location().getNamespace().equals("minecraft")).orElse(false))return false;
+        if(!VersionItems.otherData(stack,allowed).isEmpty())return false;
+        for(var enchantment:VersionItems.enchantments(stack))if(!enchantment.vanilla())return false;
         return !stack.isDamageableItem()||stack.getMaxDamage()-stack.getDamageValue()>4;
     }
     /** How to get a hand ready for melee: hold that slot, keep what is held, or stow the held stack into that main inventory slot; none when every slot is full. */
@@ -563,7 +553,7 @@ final class GuardCombat {
     }
     static boolean bow(ItemStack stack) {
         // Flame arrows can light TNT and campfires; that is not part of guarding.
-        return verified(stack,BowItem.class,Known.WEAPON)&&stack.getEnchantments().keySet().stream().noneMatch(e->e.is(net.minecraft.world.item.enchantment.Enchantments.FLAME));
+        return verified(stack,BowItem.class,Known.WEAPON)&&VersionItems.enchantments(stack).stream().noneMatch(e->e.id().equals("minecraft:flame"));
     }
     static boolean shield(ItemStack stack){return verified(stack,ShieldItem.class,Known.SHIELD);}
 
@@ -600,9 +590,9 @@ final class GuardCombat {
                     int fuse=-1;double blast=0;
                     if(entity instanceof Creeper creeper) {
                         // Vanilla Creeper: explodes when `swell` reaches maxSwell (30); getSwelling(1) is swell/(maxSwell-2). The blast hurts out to twice its radius (3, doubled when charged).
-                        int max=CreeperFacts.read(CreeperFacts.MAX_SWELL,creeper,30);
+                        int max=Version.creeperMaxSwell(creeper);
                         fuse=Math.max(0,max-(int)Math.round(creeper.getSwelling(1f)*(max-2)));
-                        blast=2.0*CreeperFacts.read(CreeperFacts.RADIUS,creeper,3)*(creeper.isPowered()?2:1);
+                        blast=2.0*Version.creeperExplosionRadius(creeper)*(creeper.isPowered()?2:1);
                     }
                     result.add(new Foe(entity,entity.getUUID().toString(),type,entity.position(),distance,companionDistance,targetingCompanion,targetingSelf,
                         ranged,entity instanceof Creeper,ThreatSense.explosionPreparing(entity),flying,body.hasLineOfSight(entity),fuse,blast,charging));
@@ -611,7 +601,7 @@ final class GuardCombat {
             }
             boolean recent(ServerPlayer victim,LivingEntity attacker){int age=victim.tickCount-victim.getLastHurtByMobTimestamp();return victim.getLastHurtByMob()==attacker&&age>=0&&age<=100;}
             public boolean dead(Foe foe){return !living(foe).isAlive();}
-            public boolean inReach(Foe foe){LivingEntity e=living(foe);return body.canInteractWithEntity(e,0)&&body.hasLineOfSight(e);}
+            public boolean inReach(Foe foe){LivingEntity e=living(foe);return Version.canReachEntity(body,e)&&body.hasLineOfSight(e);}
             public boolean approach(Foe foe,Vec3 centre,double leash) {
                 if(approaching!=foe.identity()||approach==null){if(approach!=null)approach.stop();approach=new NativeNavigation(body,execution.capture()).tolerateDamage().sprint();approaching=foe.identity();}
                 if(retreat!=null){retreat.stop();retreat=null;}
@@ -748,9 +738,9 @@ final class GuardCombat {
                 for(int y=top;y>=top-2;y--) {
                     BlockPos pos=new BlockPos(x,y,z);
                     if(!body.serverLevel().isLoaded(pos))return null;
-                    PathType type=WalkNodeEvaluator.getPathTypeStatic(walker,pos);
-                    if(type==PathType.WALKABLE)return WalkNodeEvaluator.getPathTypeStatic(walker,pos.above())==PathType.OPEN?new Vec3(x+0.5,y,z+0.5):null; // and room for the head
-                    if(type!=PathType.OPEN)return null; // the first non-air from above decides
+                    var type=VersionPath.typeAt(walker,pos);
+                    if(type==VersionPath.WALKABLE)return VersionPath.typeAt(walker,pos.above())==VersionPath.OPEN?new Vec3(x+0.5,y,z+0.5):null; // and room for the head
+                    if(type!=VersionPath.OPEN)return null; // the first non-air from above decides
                 }
                 return null;
             }
@@ -778,7 +768,7 @@ final class GuardCombat {
             }
             public void draw(Foe foe) {
                 aim(living(foe));
-                if(drawing()<0){if(body.isUsingItem())body.stopUsingItem();body.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND,++sequence,body.getYRot(),body.getXRot()));}
+                if(drawing()<0){if(body.isUsingItem())body.stopUsingItem();body.connection.handleUseItem(Version.useItemPacket(InteractionHand.MAIN_HAND,++sequence,body.getYRot(),body.getXRot()));}
             }
             public void release(Foe foe) {
                 aim(living(foe));
@@ -801,7 +791,7 @@ final class GuardCombat {
                 look(point);
                 if(!(body.isUsingItem()&&body.getUsedItemHand()==InteractionHand.OFF_HAND)){
                     if(body.isUsingItem())body.stopUsingItem();
-                    body.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.OFF_HAND,++sequence,body.getYRot(),body.getXRot()));
+                    body.connection.handleUseItem(Version.useItemPacket(InteractionHand.OFF_HAND,++sequence,body.getYRot(),body.getXRot()));
                 }
             }
             public void lowerShield(){if(body.isUsingItem()&&body.getUsedItemHand()==InteractionHand.OFF_HAND)body.stopUsingItem();}

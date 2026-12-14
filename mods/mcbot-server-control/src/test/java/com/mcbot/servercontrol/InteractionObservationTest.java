@@ -24,11 +24,11 @@ final class InteractionObservationTest {
         List<MenuSlotSources.BackingSlot> slots=new ArrayList<>();
         for(int i=0;i<5;i++) slots.add(new MenuSlotSources.BackingSlot(storage,i,5));
         check(MenuSlotSources.verifiedBacking(slots,player,5)==storage,"actual storage identity verified against native contract");
-        slots.addFirst(new MenuSlotSources.BackingSlot(player,7,41));
+        slots.add(0,new MenuSlotSources.BackingSlot(player,7,41));
         check(MenuSlotSources.verifiedBacking(slots,player,5)==null,"changed menu prefix does not imply storage");
-        var playerSlot=MenuSlotSources.classify(slots.getFirst(),player,41,storage);
+        var playerSlot=MenuSlotSources.classify(slots.get(0),player,41,storage);
         check(playerSlot.source().equals("player")&&playerSlot.playerSlot()==7,"player ownership uses identity even at first menu slot");
-        slots.removeFirst();slots.set(4,new MenuSlotSources.BackingSlot(other,4,5));
+        slots.remove(0);slots.set(4,new MenuSlotSources.BackingSlot(other,4,5));
         check(MenuSlotSources.verifiedBacking(slots,player,5)==null,"mixed storage contract remains unknown");
         slots.set(4,new MenuSlotSources.BackingSlot(storage,3,5));
         check(MenuSlotSources.verifiedBacking(slots,player,5)==null,"wrong native storage index remains unknown");

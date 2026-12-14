@@ -171,7 +171,7 @@ final class BuildTask implements BodyTask {
     }
     /** Hung on, stood on or attached to a neighbour: placed after the layer it belongs to. */
     static boolean late(Block block) {
-        return block instanceof DoorBlock||block instanceof BedBlock||block instanceof BaseTorchBlock||block instanceof LadderBlock||block instanceof TrapDoorBlock
+        return block instanceof DoorBlock||block instanceof BedBlock||Version.torch(block)||block instanceof LadderBlock||block instanceof TrapDoorBlock
             ||block instanceof ButtonBlock||block instanceof LeverBlock||block instanceof LanternBlock||block instanceof SignBlock||block instanceof AbstractBannerBlock
             ||block instanceof CarpetBlock||block instanceof BasePressurePlateBlock||block instanceof BaseRailBlock||block instanceof FlowerPotBlock||block instanceof CandleBlock
             ||block instanceof ChainBlock||block instanceof AbstractSkullBlock||block instanceof BellBlock||block instanceof ScaffoldingBlock||block instanceof TripWireHookBlock
@@ -459,7 +459,7 @@ final class BuildTask implements BodyTask {
         scaffold.removeIf(p->!level().getBlockState(p).is(((BlockItem)scaffoldItem).getBlock()));
         if(scaffold.isEmpty()){collectAt(column,scaffoldItem);return;}
         if(!player.onGround())return;
-        BlockPos top=scaffold.getLast();
+        BlockPos top=scaffold.get(scaffold.size()-1);
         if(!player.blockPosition().below().equals(top)){abandonScaffold();return;} // pushed off
         BlockHitResult hit=hitFrom(player.position(),top,Direction.UP);
         if(hit==null){abandonScaffold();return;}
@@ -471,7 +471,7 @@ final class BuildTask implements BodyTask {
      */
     /** A column stepped off onto a floor or roof, with the block it is made of: dug back from its top once the work up there is done. */
     private record Left(List<BlockPos> cells,Item item) {}
-    private final List<Left> leftColumns=new ArrayList<>();
+    private final Deque<Left> leftColumns=new ArrayDeque<>();
     private BlockPos returning;
     private boolean wrappingUp,goBack;
     /** The column being built is for climbing onto a roof or floor, not for reaching a block: step off it even with nothing placed. */
@@ -502,7 +502,7 @@ final class BuildTask implements BodyTask {
                 columnHeight=scaffold.size()+more;mode=Mode.RISING;riseTries=0;leftGround=false;risePlaced=false;stepDeadline=now()+3000;
                 note("up "+more+" more to step onto "+next.toShortString());return true;
             }
-            leftColumns.add(new Left(new ArrayList<>(scaffold),scaffoldItem));
+            leftColumns.addLast(new Left(new ArrayList<>(scaffold),scaffoldItem));
             note("stepped off a scaffold of "+scaffold.size()+" onto "+next.toShortString());climbing=false;count("stepOff");
             scaffold.clear();column=null;columnFor=null;unreachableSpots.clear();columnTries.clear();
             // One step over by hand: the route planner may not find the step from a pillar top onto a slab roof.
@@ -530,10 +530,10 @@ final class BuildTask implements BodyTask {
     private boolean returnToColumn() {
         leftColumns.removeIf(l->{l.cells().removeIf(p->!level().getBlockState(p).is(((BlockItem)l.item()).getBlock()));return l.cells().isEmpty();});
         if(leftColumns.isEmpty())return false;
-        Left l=leftColumns.getLast();BlockPos stand=l.cells().getLast().above();
+        Left l=leftColumns.getLast();BlockPos stand=l.cells().get(l.cells().size()-1).above();
         if(player.onGround()&&player.blockPosition().equals(stand)) {
             stopWalking();player.stopInput();returning=null;leftColumns.removeLast();goBack=false;waitingUp.clear();
-            scaffold.clear();scaffold.addAll(l.cells());scaffoldItem=l.item();column=l.cells().getFirst();
+            scaffold.clear();scaffold.addAll(l.cells());scaffoldItem=l.item();column=l.cells().get(0);
             note("back on a scaffold: down from "+scaffold.size());count("backOnScaffold");mode=Mode.DESCENDING;return true;
         }
         if(!stand.equals(returning))returning=stand; // the same object every tick: walkTo tells a new walk by identity
@@ -724,7 +724,7 @@ final class BuildTask implements BodyTask {
             if(diggable&&!way.isEmpty()&&!ways.contains(way))ways.add(way);
         }
         Vec3 feet=player.position();
-        ways.sort(Comparator.comparingInt((List<BlockPos> w)->w.size()).thenComparingDouble(w->Vec3.atCenterOf(w.getFirst()).distanceToSqr(feet)));
+        ways.sort(Comparator.comparingInt((List<BlockPos> w)->w.size()).thenComparingDouble(w->Vec3.atCenterOf(w.get(0)).distanceToSqr(feet)));
         for(List<BlockPos> way:ways) {
             Map<BlockPos,BlockState> as=new HashMap<>();for(BlockPos p:way)as.put(p,Blocks.AIR.defaultBlockState());
             if(pocket(as)!=null)continue;
@@ -764,7 +764,7 @@ final class BuildTask implements BodyTask {
         for(Direction aimAt:faces) {
             BlockHitResult hit=level().clip(new ClipContext(eye,SurvivalActions.aimPoint(box,aimAt),ClipContext.Block.OUTLINE,ClipContext.Fluid.NONE,player));
             if(hit.getType()!=HitResult.Type.BLOCK||!hit.getBlockPos().equals(pos)||face!=null&&hit.getDirection()!=face)continue;
-            if(eye.distanceTo(hit.getLocation())<=player.blockInteractionRange()-0.25)return hit;
+            if(eye.distanceTo(hit.getLocation())<=Version.blockReach(player)-0.25)return hit;
         }
         return null;
     }
@@ -795,7 +795,7 @@ final class BuildTask implements BodyTask {
      * the eye), at a spot and with a way of looking that the game's own placement turns into that state. Null if none.
      */
     private Click clickFrom(Vec3 feet,Target t) {
-        Vec3 eye=feet.add(0,player.getEyeHeight(),0);double reach=player.blockInteractionRange()-0.25;
+        Vec3 eye=feet.add(0,player.getEyeHeight(),0);double reach=Version.blockReach(player)-0.25;
         if(eye.distanceToSqr(Vec3.atCenterOf(t.pos()))>(reach+1)*(reach+1))return null;
         String why=null;
         for(Direction toSupport:Direction.values()) {

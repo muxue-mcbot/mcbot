@@ -23,7 +23,8 @@ final class LocalHttpBridgeTest {
             JsonObject connection=JsonParser.parseString(Files.readString(directory.resolve("connection.json"))).getAsJsonObject();
             check(connection.get("backend").getAsString().equals("server")&&connection.get("protocol").getAsInt()==2,"v2 connection metadata");
             String token=connection.get("token").getAsString();URI endpoint=URI.create(connection.get("endpoint").getAsString());
-            try(HttpClient client=HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()) {
+            { // Java 17's HttpClient is not AutoCloseable
+                HttpClient client=HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
                 var body=HttpRequest.BodyPublishers.ofString(JSON.toJson(obj("method","hello","params",obj())));
                 HttpResponse<String> unauth=client.send(HttpRequest.newBuilder(endpoint).header("Content-Type","application/json").POST(body).build(),HttpResponse.BodyHandlers.ofString());
                 check(unauth.statusCode()==403&&calls.get()==0,"missing authentication rejected");

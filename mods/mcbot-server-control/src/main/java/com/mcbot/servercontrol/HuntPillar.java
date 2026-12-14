@@ -87,7 +87,7 @@ final class HuntPillar {
                 throw error(code,done.summary);
             }
             JsonObject block=done.result.getAsJsonObject().getAsJsonObject("block"),at=block.getAsJsonObject("position");
-            placed.add(new Step(new BlockPos(at.get("x").getAsInt(),at.get("y").getAsInt(),at.get("z").getAsInt()),BuiltInRegistries.BLOCK.get(net.minecraft.resources.ResourceLocation.parse(block.get("id").getAsString()))));
+            placed.add(new Step(new BlockPos(at.get("x").getAsInt(),at.get("y").getAsInt(),at.get("z").getAsInt()),BuiltInRegistries.BLOCK.get(Version.id(block.get("id").getAsString()))));
         }
         if(placed.size()>=want)return true;
         int slot=HuntTask.hotbarWith(player,s->plain(s)&&s.is(item));
@@ -112,12 +112,12 @@ final class HuntPillar {
                 if(!ok)return give();
                 landBy=now()+NativePillar.TIMEOUT_MS;
             }
-            if(player.onGround()&&player.blockPosition().getY()==digging.pos().getY()) {placed.removeLast();digging=null;}
+            if(player.onGround()&&player.blockPosition().getY()==digging.pos().getY()) {placed.remove(placed.size()-1);digging=null;}
             else if(now()>landBy)return give();
             else return false;
         }
         if(placed.isEmpty())return true;
-        Step top=placed.getLast();
+        Step top=placed.get(placed.size()-1);
         BlockState state=player.serverLevel().getBlockState(top.pos());
         if(!player.onGround()||!player.blockPosition().equals(top.pos().above())||!state.is(top.block()))return give();
         equipFor(state);
