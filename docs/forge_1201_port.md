@@ -32,11 +32,11 @@
 
 ## 1.20.1 隔离服
 
-- 目录在该 worktree 的 `runtime/serverbody-1201`（gitignore 里，不进仓库）。Forge 安装器是从官方 maven 下的 `forge-1.20.1-47.3.33-installer.jar`，放在 `runtime/forge-installer`，用 JDK 17 跑 `--installServer` 装的。
+- 12-15 整理工作目录后，隔离服在主仓库的 `runtime/serverbody-1201`（gitignore 里，不进仓库）。Forge 安装器是从官方 maven 下的 `forge-1.20.1-47.3.33-installer.jar`，放在 `runtime/forge-installer`，用 JDK 17 跑 `--installServer` 装的。
 - 端口避开 1.21.1 隔离服（25568／25578／8767）：游戏 25569、RCON 25579、控制口 8768（写在 `config/mcbot-server-control/server.json`，worldId 是 `serverbody-1201`）。平坦世界、生存、离线模式。
 - `mods` 里只有 `build/libs` 的 `mcbot-server-control-forge1201-<版本>.jar`。换 jar 前先关服。
 - 开服：在服务器目录跑 `D:\Java\jdk-17\bin\java.exe @user_jvm_args.txt @libraries/net/minecraftforge/forge/1.20.1-47.3.33/win_args.txt nogui`。关服：`MC_SERVER_DIR=<服务器目录> node scripts/rcon.mjs stop`。
-- 实测脚本：`scripts/isolated-server.mjs` 按服务器目录里装的加载器认出是 1.21.1（NeoForge 21.1）还是 1.20.1（Forge 1.20.1-*），核对游戏端口是不是那一版隔离服的（25568／25569），再给出测试玩家要的协议版本和端口、效果的 NBT 键（1.21.1 `active_effects`，1.20.1 `ActiveEffects`）。`MC_SERVER_DIR` 指向哪个隔离服就测哪个。实测脚本要用 bash 跑（PowerShell 跑过一次退出码 9、没有输出）：`MC_SERVER_DIR='G:\mc\muxue-mcbot-platform-1201\runtime\serverbody-1201' node scripts/server-chop-smoke.mjs --allow-fixture`。
+- 实测脚本：`scripts/isolated-server.mjs` 按服务器目录里装的加载器认出是 1.21.1（NeoForge 21.1）还是 1.20.1（Forge 1.20.1-*），核对游戏端口是不是那一版隔离服的（25568／25569），再给出测试玩家要的协议版本和端口、效果的 NBT 键（1.21.1 `active_effects`，1.20.1 `ActiveEffects`）。`MC_SERVER_DIR` 指向哪个隔离服就测哪个。实测脚本要用 bash 跑（PowerShell 跑过一次退出码 9、没有输出）：`MC_SERVER_DIR="$(node -p 'process.cwd()')/runtime/serverbody-1201" node scripts/server-chop-smoke.mjs --allow-fixture`。
 - 日志里的 `No key layers in MapLike[{}]` 是 server.properties 没写平坦世界的层设置，1.20.1 会退回默认的平坦层（Bot 站在 y -60），不影响。
 
 ## 整合包

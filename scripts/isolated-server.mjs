@@ -1,7 +1,7 @@
 // Which isolated validation server a smoke script is pointed at (MC_SERVER_DIR): the game version, read from the loader
 // installed in that directory, and what differs between the versions' servers. The game port is checked against the
 // version, so a script cannot drive another server by a wrong directory. 1.21.1 NeoForge is runtime/serverbody-validation,
-// 1.20.1 Forge is runtime/serverbody-1201 in the forge-1.20.1 worktree (docs/forge_1201_port.md).
+// 1.20.1 Forge is runtime/serverbody-1201 under the same repository root (docs/forge_1201_port.md).
 import fs from 'node:fs';
 import path from 'node:path';
 import { readServerProps } from './rcon.mjs';
