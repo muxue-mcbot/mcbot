@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ServerBody } from '../dist/server-body.js';
@@ -19,7 +18,11 @@ import { mockServerControl, serverCapabilities } from './mock-server-control.mjs
 const p = (x, y, z) => ({ x, y, z });
 const cellsAt = cells => (x, y, z) => cells.findLast(c => c.x === x && c.y === y && c.z === z)?.state;
 const voxelsOf = cells => cells.filter(c => c.state !== 'air').map(c => ({ x: c.x, y: c.y, z: c.z, ...parseState(c.state) }));
-const guideExample = () => JSON.parse(/```json\n([\s\S]*?)```/.exec(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'building-guide.md'), 'utf8'))[1]);
+function guideExample() {
+  const example = /```json\n([\s\S]*?)```/.exec(designGuide());
+  assert.ok(example, 'the guide returned to the model must include a JSON blueprint');
+  return JSON.parse(example[1]);
+}
 const exampleCells = () => { const d = guideExample(); return resolveCells({ shapes: d.shapes, palette: d.palette, blocks: d.blocks.map(b => ({ x: b.x, y: b.y, z: b.z, state: b.block })) }); };
 
 test('palette: "@role" anywhere a block goes, with extra properties; unknown or chained roles are refused', () => {
